@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.json
+*.pem
+*.key
+*.html
+*.zip
+.env
+*.log
+*.tar.gz

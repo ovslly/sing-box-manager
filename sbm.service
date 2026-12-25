@@ -1,0 +1,27 @@
+[Unit]
+Description=Personal sing-box instance managed by SBM
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/sbm/current/service/server.json
+
+[Service]
+Type=simple
+User=sbm
+Group=sbm
+StateDirectory=sbm
+WorkingDirectory=/var/lib/sbm
+ExecStartPre=/opt/sbm/sing-box check -c /etc/sbm/current/service/server.json
+ExecStart=/opt/sbm/sing-box run -c /etc/sbm/current/service/server.json
+Restart=on-failure
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

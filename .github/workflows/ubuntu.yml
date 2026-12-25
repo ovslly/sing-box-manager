@@ -1,0 +1,32 @@
+name: Ubuntu smoke tests
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install into an ephemeral runner
+        run: sudo bash install.sh --no-menu
+      - name: Test profiles and local transfers
+        run: |
+          export SING_BOX=/opt/sbm/sing-box
+          /usr/bin/python3 test_sbm.py
+          /usr/bin/python3 test_transport.py
+          /usr/bin/python3 test_release.py
+      - name: Test service and rollback
+        run: |
+          printf '2\n127.0.0.1\n38443\n\ng\n\ny\n' | sudo sbm
+          sudo systemctl is-active sbm
+          printf '6\n38444\ny\n' | sudo sbm
+          printf '15\n' | sudo sbm
+          sudo systemctl is-active sbm
+          sudo /usr/bin/python3 -c 'import json; assert json.load(open("/etc/sbm/current/state.json"))["port"] == 38443'
+          printf '19\n' | sudo sbm
+          printf '17\n' | sudo sbm
