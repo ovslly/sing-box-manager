@@ -1,10 +1,10 @@
-# sing-box-manager 0.1.1 · Ubuntu 个人测试版
+# sing-box-manager 0.1.2 · Ubuntu 个人测试版
 
-一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。仅 Windows 测试完成，Linux 需先运行下述验收。不要直接覆盖在用的八合一服务。
+一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。0.1.1 已在 Ubuntu 20.04 做过回环测试。0.1.2 新菜单仍需实机验收。不要直接覆盖在用的八合一服务。
 
 ## 从自己的 GitHub 部署
 
-把这个目录内的源码（含 .github）放进自己的私有仓库。不要提交密钥、真实节点或任何导出文件。在 VPS 使用已授权的只读部署密钥克隆后进入仓库。也可通过 SFTP 上传本包后解压。以可信代码为前提，运行
+不要提交密钥、真实节点或任何导出文件。在 VPS 使用已授权的只读部署密钥克隆后进入仓库。也可通过 SFTP 上传本包后解压。以可信代码为前提，运行
 
 ```bash
 sudo bash install.sh
@@ -12,10 +12,18 @@ sudo bash install.sh
 
 仅安装程序可用 sudo bash install.sh --no-menu。以后用 sudo sbm 打开菜单。安装脚本检查冲突并用预置 SHA256 校验官方核心。脚本会安装必要的 Ubuntu 软件包，使用 /opt/sbm、/etc/sbm 和单独的低权限 sbm.service，默认不调整防火墙、不自动改内核参数。若软件源缺 python3-qrcode，请先确认 Ubuntu universe 可用。安装中断时先检查残留，脚本不会覆盖同名服务。
 
+已装 0.1.1 时，退出旧菜单后在新版源码目录运行 `sudo bash install.sh --update-menu`。仅更新 manager.py，备份到 /opt/sbm/manager.py.previous，保留原节点和核心，不重启服务。若旧版依赖有改动，脚本将拒绝更新。直接运行 `sudo bash install.sh` 会检测已安装的 SBM，询问是否更新管理菜单。
+
+## 终端菜单
+
+在 FinalShell 交互终端运行 `sudo sbm`。按数字选协议，核对后输入 y。只更新菜单不会生成新节点，重新安装节点会更换凭据。
+快速模式默认 443、国内直连、海外走 VPS。会请求 api.ipify.org，失败改用 ipv4.icanhazip.com 获取出口 IPv4。这些服务可以看到出口 IP。NAT、端口转发或多网卡场景须核对云控制台入站地址，地址不符请取消并选 21。无法检测时可手填。菜单 21 可手动填写地址、端口及证书参数，管道输入保留旧版交互顺序。
+
+
 ## 节点和扫码
 
-1. 菜单 1 选择 VLESS + REALITY + Vision。提供 VPS 公网地址和候选握手域名。由 VPS 对候选主机做三次带证书校验的 TLS 1.3 与 h2 连接及主页检查，按中位耗时和最大耗时排序。用户需提供候选域名，不自动搜索目标。根据 VPS 实测选取，可再次用菜单 8 检测。使用 TCP。
-2. 菜单 2 选择 HY2，3 为 TUIC，均用 UDP。菜单 4 为 AnyTLS，使用 TCP。TLS 支持已有受信证书链和无口令私钥，要求精确域名 SAN。留空则生成 365 天自签证书，官方 JSON 内嵌信任证书。系统不会自动续签，菜单 10 在到期前更换，更换自签证书需重新导入。请自行在云安全组和 UFW 仅放行所选端口对应的协议，保留 SSH 访问。不要重用已被占用的端口。
+1. 菜单 1 一键无域名 REALITY（VLESS + Vision，TCP）。不需要自有域名、DNS 解析或申请证书。脚本在本机对 www.microsoft.com、www.apple.com 和 www.cloudflare.com 测试 TLS 1.3、证书、h2 和主页响应，按三次握手中位耗时优选。握手目标与 VPS 连接地址不同。若全部不合格，会停止并保留旧节点。菜单 21 可手动指定候选，菜单 8 可更换已有目标。
+2. 菜单 2 选择 HY2，3 为 TUIC，均用 UDP。菜单 4 为 AnyTLS，使用 TCP。快速安装自动生成自签证书。菜单 21 支持已有受信证书链和无口令私钥，要求精确域名 SAN。留空则生成 365 天自签证书，官方 JSON 内嵌信任证书。系统不会自动续签，菜单 10 在到期前更换，更换自签证书需重新导入。请自行在云安全组和 UFW 仅放行所选端口对应的协议，保留 SSH 访问。不要重用已被占用的端口。
 3. 服务启用后，用 SFTP 下载 /etc/sbm/current/export/scan.html 到自己的电脑并离线打开。用官方 Android 客户端内置扫描器对准循环播放的 QRS，等待收齐各帧。无网络托管要求。QRS 依据 Android 仓库的解码实现生成，仍须实机验证。旧客户端不识别时直接导入 android.json。电脑和 Apple 端分别使用 desktop.json、apple.json，先保留旧配置。移动端首次使用国内分流需要在线拉取规则。
 4. node.txt 和通用节点码供兼容该 URI 的程序使用。原生链接不携带分流。自签 HY2 使用 pinSHA256，目标客户端必须正确执行指纹校验。TUIC 和 AnyTLS 自签证书缺少统一可验证的分享字段，因此仅输出完整配置；需通用链接请选择受信证书。未开启 insecure。
 5. 普通 sing-box:// 远程码只在绑定实际可用的 HTTPS 地址后生成。先把该版本的 android.json 放在你自己控制、带独立高熵访问凭证的 HTTPS 地址，禁用目录列表和地址日志。用菜单 11 绑定、12 校验、20 显示终端码。未实现托管服务或自动上传。每次变更后同步文件并再次校验，撤销链接要在托管端完成。不要把配置放入 GitHub。
@@ -40,7 +48,7 @@ sudo bash install.sh
 
 GitHub Actions 选择 Ubuntu smoke tests → Run workflow，在临时 Ubuntu 22.04/24.04 机器上验证安装、端口切换、回滚及停止。工作流不读取你的 VPS 密钥，也不会自动向 VPS 部署。运行前检查脚本。26.04 未纳入自动矩阵。
 
-本地将 SING_BOX 设为官方核心绝对路径，依次运行 test_sbm.py、test_qr.py、test_transport.py、test_release.py。测试依赖 cryptography、qrcode、numpy、zxing-cpp。仅 test_transport.py 使用回环模拟服务端，临时去掉私网拒绝规则并替换握手目标。测试夹具使用保留地址。来源及待验收项见 docs。
+本地将 SING_BOX 设为官方核心绝对路径，依次运行 test_menu.py、test_sbm.py、test_qr.py、test_transport.py、test_release.py。测试依赖 cryptography、qrcode、numpy、zxing-cpp。仅 test_transport.py 使用回环模拟服务端，临时去掉私网拒绝规则并替换握手目标。测试夹具使用保留地址。来源及待验收项见 docs。
 
 本版未提供多账号、自动地区库、远程配置托管、证书自动续签或自定义分流编辑器。未验证外部客户端 URI 支持、Apple 实机或真实运营商通话。
 

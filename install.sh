@@ -9,8 +9,34 @@ case "$ID:$VERSION_ID" in
     *) echo '仅面向 Ubuntu 20.04 / 22.04 / 24.04 / 26.04 LTS 及 Debian 12 / 13'; exit 1;;
 esac
 echo "系统 $PRETTY_NAME，CPU $(uname -m)"
-if command -v ufw >/dev/null; then ufw status || true; fi
-if command -v ss >/dev/null; then ss -lntu; fi
+if [[ -x /opt/sbm/sing-box && -f /opt/sbm/manager.py && -x /usr/local/bin/sbm && -d /etc/sbm ]]; then
+    echo '检测到原版 SBM。只更新管理菜单，保留节点、证书、核心和服务状态。'
+    if [[ ${1:-} != --update-menu ]]; then
+        [[ -t 0 ]] || { echo '更新菜单请使用 --update-menu'; exit 1; }
+        read -rp '确认更新菜单？[y/N] ' reply
+        [[ $reply == y || $reply == Y ]] || exit 0
+    fi
+    (
+        exec 9>>/etc/sbm/.lock
+        flock -n 9 || { echo '请先退出其他窗口中的 sbm'; exit 1; }
+        for file in profilegen.py diagnose.py; do
+            cmp -s "$file" "/opt/sbm/$file" || { echo "本机 $file 与当前版本不一致，已停止";exit 1; }
+        done
+        tmp=$(mktemp -d /opt/sbm/.menu.XXXXXXXX)
+        trap 'rm -rf -- "$tmp"' EXIT
+        install -m644 manager.py "$tmp/manager.py"
+        /usr/bin/python3 -I -m py_compile "$tmp/manager.py"
+        if ! cmp -s "$tmp/manager.py" /opt/sbm/manager.py; then
+            cp -p /opt/sbm/manager.py "$tmp/previous"
+            mv -f "$tmp/previous" /opt/sbm/manager.py.previous
+            mv -f "$tmp/manager.py" /opt/sbm/manager.py
+        fi
+    )
+    echo '菜单已更新。运行 sudo sbm 即可打开。'
+    if [[ -t 0 && ${1:-} != --no-menu ]]; then exec /usr/local/bin/sbm; fi
+    exit 0
+fi
+[[ ${1:-} != --update-menu ]] || { echo '未找到完整的 SBM 安装，请先检查原安装。';exit 1; }
 if [[ -r /proc/sys/net/ipv6/conf/all/disable_ipv6 ]] && [[ $(cat /proc/sys/net/ipv6/conf/all/disable_ipv6) == 1 ]]; then
     echo '当前系统关闭了 IPv6，本版要求双栈监听，已停止。'; exit 1
 fi

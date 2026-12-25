@@ -102,18 +102,66 @@ def choose_host():
     p.valid(chosen in [r[2] for r in result],"请选择已测试的域名")
     return chosen
 
-def setup(kind=None,change=None):
+LABELS={"vless":"VLESS + REALITY","hysteria2":"Hysteria2","tuic":"TUIC","anytls":"AnyTLS"}
+TARGETS=("www.microsoft.com","www.apple.com","www.cloudflare.com")
+
+def lookup_ip(url):
+    return subprocess.check_output(["curl","-q","-4","-fsS","--noproxy","*",
+        "--max-time","4","--max-filesize","128",url],text=True,timeout=6,
+        stderr=subprocess.DEVNULL).strip()
+
+def detect_ip():
+    import ipaddress
+    for url in ("https://api.ipify.org","https://ipv4.icanhazip.com"):
+        try:
+            ip=ipaddress.ip_address(lookup_ip(url))
+            if ip.is_global and not ip.is_multicast and not ip.is_reserved:
+                return str(ip)
+        except (ValueError,OSError,subprocess.SubprocessError):
+            continue
+
+def address():
+    while True:
+        raw=input("手机连接的公网 IP 或已有域名（0 返回）> ").strip()
+        p.valid(raw!="0","已返回")
+        try:
+            return p.host(raw)
+        except ValueError:
+            print("请填服务器地址，不要带 https:// 或端口。")
+
+def defaults(kind):
+    print("正在检测公网出口地址…")
+    addr=detect_ip()
+    if not addr:
+        print("未能识别出口。可从云控制台复制公网 IP，无需购买域名。")
+        addr=address()
+    print("手机连接地址",addr,"（若与云控制台不符，请取消并选 21）")
+    sni=addr
+    if kind=="vless":
+        print("自动选择 REALITY 握手目标，无需自有域名或证书。")
+        print("候选",*TARGETS)
+        rows=diagnose.rank(TARGETS)
+        p.valid(rows,"候选均未通过，请检查 VPS 网络或用 21 指定候选。未启用节点。")
+        sni=rows[0][2]
+    return addr,443,sni,True
+
+def setup(kind=None,change=None,manual=False):
     previous=state() if CURRENT.is_symlink() else {}
     if kind:
         if previous:
             print("当前协议",previous["kind"],"。新版本将替换当前节点，旧客户端可能失效。")
             p.valid(input("输入 REPLACE 继续 > ")=="REPLACE","已取消")
-        addr=p.host(input("VPS 公网 IP 或可解析域名 > ").strip())
-        port=askport(443)
-        sni=choose_host() if kind=="vless" else input("TLS 域名 [回车使用服务器地址] > ").strip() or addr
+        if manual:
+            addr=address()
+            port=askport(443)
+            sni=choose_host() if kind=="vless" else input("证书域名 [回车使用连接地址] > ").strip() or addr
+            split=input("默认国内直连，输入 g 使用全局代理 > ")!="g"
+        else:
+            addr,port,sni,split=defaults(kind)
         st=p.create(kind,addr,port,sni,BIN)
-        st["split"]=input("默认国内直连，输入 g 使用全局代理 > ")!="g"
+        st["split"]=split
     else:
+        p.valid(previous,"请先选择 1 至 4 建立节点")
         st=previous.copy()
         kind=st["kind"]
         if change=="port":st["port"]=askport(st["port"])
@@ -134,7 +182,9 @@ def setup(kind=None,change=None):
     if st["port"]!=previous.get("port") or udp!=(previous.get("kind") in ("tuic","hysteria2")):
         with socket.socket(socket.AF_INET6,socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
             s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
-            s.bind(("::",st["port"]))
+            try:s.bind(("::",st["port"]))
+            except OSError as exc:
+                raise ValueError(f"无法监听端口 {st['port']}，请检查占用或选 21 自定义端口。") from exc
     d=Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"),dir=HISTORY))
     try:
         srv=d/"service";srv.mkdir()
@@ -142,7 +192,7 @@ def setup(kind=None,change=None):
             if change and change!="cert":
                 for x in ("cert.pem","key.pem"):shutil.copyfile(CURRENT/"service"/x,srv/x)
             else:
-                crt=input("已有受信 fullchain PEM 绝对路径，留空生成自签证书 > ").strip()
+                crt=input("已有受信 fullchain PEM 绝对路径，留空生成自签证书 > ").strip() if manual or change=="cert" else ""
                 pair=None
                 if crt:
                     key=input("私钥 PEM 绝对路径 > ").strip()
@@ -150,7 +200,13 @@ def setup(kind=None,change=None):
                     pair=(crt,key)
                 p.certificate(srv,st,pair)
         generate(d,st)
-        print(kind,st["port"],"UDP" if udp else "TCP","国内直连" if st["split"] else "全局")
+        section("确认节点")
+        print("协议",LABELS[kind])
+        print("连接地址",st["addr"],"  端口",st["port"],"UDP" if udp else "TCP")
+        if kind=="vless":print("握手目标",st["sni"],"（无需解析到 VPS）")
+        else:print("证书","自签，使用导出的完整配置" if "pin" in st else "已有证书")
+        print("分流","国内直连，海外走 VPS" if st["split"] else "全局代理")
+        print("请确认云安全组与系统防火墙允许上述端口。")
         if st.get("url"):print("远程文件需要自行同步。重置凭据不会撤销原托管链接。")
         p.valid(input("输入 y 启用，其他键取消 > ").lower()=="y","已取消")
         enable(d)
@@ -171,26 +227,47 @@ def audit_url():
     p.valid(content==json.loads((CURRENT/"export/android.json").read_text()),"远程与本地不一致，请先同步文件")
     print("远程内容与本地完全一致")
 
-def main():
-    p.valid(os.geteuid()==0,"请以 root 运行")
-    os.umask(0o077)
-    HISTORY.mkdir(parents=True,exist_ok=True)
-    lock=(ROOT/".lock").open("a")
-    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    print("SBM  |  每次仅启用一个协议")
+def paint(value,code):
+    if sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM")!="dumb":
+        return f"\033[{code}m{value}\033[0m"
+    return value
+
+def section(title):
+    bar=paint("-"*14,"31")
+    print(bar,paint(title,"1;36"),bar)
+
+def menu():
+    print(paint("\n sing-box 管理脚本    v0.1.2","1;36"))
     if CURRENT.is_symlink():
         st=state()
-        print("当前",st["kind"],st["port"],"国内直连" if st["split"] else "全局")
-    print(""" 1 VLESS REALITY Vision    2 Hysteria2     3 TUIC     4 AnyTLS
- 5 查看导出文件             6 修改端口       7 重置凭据   8 目标优选
- 9 切换国内直连 / 全局     10 更换证书      11 绑定或取消 HTTPS 地址
-12 校验远程配置            13 VPS UDP 测试  14 服务与日志
-15 回滚上一版              16 BBR + FQ     17 停用     18 启动
-19 校验本地配置            20 显示二维码    0 退出""")
-    key=input("选择 > ").strip()
+        active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
+        print(" 状态",paint("运行中","32") if active else paint("未运行","31"),
+              LABELS[st["kind"]],st["port"],"国内直连" if st["split"] else "全局")
+    else:
+        print(" 状态  尚未配置节点")
+    groups=[
+        ("安装节点",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS"),(21,"自定义安装 · 地址、端口、域名、证书")]),
+        ("节点管理",[(5,"查看配置与安卓离线扫码"),(20,"显示节点码或远程配置码"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
+        ("订阅管理",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
+        ("工具管理",[(13,"检测 VPS 的 UDP 连通性"),(16,"BBR + FQ 管理"),(19,"校验本地配置")]),
+        ("服务管理",[(14,"服务状态与日志"),(15,"回滚上一个节点版本"),(17,"停用服务"),(18,"启动服务"),(0,"退出")])]
+    for title,items in groups:
+        section(title)
+        for n,label in items:
+            print(paint(f"{n:2}.","33"),label)
+    print(paint("-"*38,"31"))
+
+def dispatch(key):
     if key in ("1","2","3","4"):setup(p.TYPES[int(key)-1])
+    elif key=="21":
+        item=input("1 REALITY   2 HY2   3 TUIC   4 AnyTLS   0 返回 > ").strip()
+        if item=="0":return
+        p.valid(item in ("1","2","3","4"),"无效协议")
+        setup(p.TYPES[int(item)-1],manual=True)
     elif key=="5":
         state()
+        print("安卓扫码：用 SFTP 下载 scan.html，在电脑离线打开。")
+        print("也可以把 android.json 导入官方安卓客户端。")
         for f in sorted((CURRENT/"export").iterdir()):print(f)
     elif key in ("6","7","8","9","10","11"):setup(change=["port","reset","target","mode","cert","url"][int(key)-6])
     elif key=="12":audit_url()
@@ -207,6 +284,8 @@ def main():
         for f in (CURRENT/"export").glob("*.json"):check(f)
         print("内核检查通过")
     elif key=="20":
+        state()
+        print("官方安卓离线扫码请用菜单 5 的 scan.html。")
         import qrcode
         target="remote" if input("输入 1 显示官方远程码，2 显示通用节点码 > ")=="1" else "node"
         if target=="remote":audit_url()
@@ -214,6 +293,29 @@ def main():
         p.valid(f.exists(),"无此链接。请使用 scan.html 离线扫码")
         qr=qrcode.QRCode();qr.add_data(f.read_text());qr.print_ascii(invert=True)
     else:p.valid(key=="0","无效菜单项")
+
+def main():
+    p.valid(os.geteuid()==0,"请以 root 运行")
+    os.umask(0o077)
+    HISTORY.mkdir(parents=True,exist_ok=True)
+    lock=(ROOT/".lock").open("a")
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    interactive=sys.stdin.isatty()
+    while True:
+        menu()
+        key=input("请选择 > ").strip()
+        if key=="0":return
+        try:
+            # Retain the original input order for scripted installations.
+            if not interactive and key in ("1","2","3","4"):
+                setup(p.TYPES[int(key)-1],manual=True)
+            else:
+                dispatch(key)
+        except (ValueError,OSError,subprocess.SubprocessError,KeyboardInterrupt) as exc:
+            if not interactive:raise
+            print(paint(str(exc) or "已取消","31"))
+        if not interactive:return
+        if input("回车返回主菜单，输入 0 退出 > ").strip()=="0":return
 
 if __name__=="__main__":
     try:main()
