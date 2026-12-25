@@ -39,7 +39,7 @@ def generate(d,st,core=BIN):
     if "pin" not in st or st["kind"]=="hysteria2":
         u=p.link(st)
         p.verify(st,u,node)
-        codes["通用节点"]=[u]
+        codes["通用节点（非官方安卓扫码）"]=[u]
         (out/"node.txt").write_text(u,encoding="utf8")
     else:
         print("该自签节点只导出完整配置，通用分享请使用受信证书。")
@@ -97,15 +97,16 @@ def show_links():
         section("节点链接")
         print("含登录凭据，请勿分享或截图。复制下一整行：")
         print(node.read_text(encoding="utf8").strip())
-        print("菜单 20 可显示二维码。通用链接不含分流规则。")
+        print("通用链接不含分流规则。官方安卓请使用下方离线扫码。")
     else:
         print("当前节点没有通用链接，请用以下完整配置。")
     section("安卓完整配置")
+    print("直接扫码：sudo sbm qr  或菜单 20 → 1（无需远程配置）")
     print("导入文件",out/"android.json")
     print("离线扫码",out/"scan.html")
     print("用 SFTP 下载 scan.html 到电脑打开，再用手机扫码。")
     if (out/"remote.txt").is_file():
-        print("已设置远程配置，菜单 20 可校验并显示远程码。")
+        print("已设置远程配置，菜单 20 → 2 可校验并显示远程码。")
     print("再次查看：sudo sbm link  或菜单 5")
 
 def state():
@@ -260,7 +261,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.3","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.1.4","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -270,7 +271,7 @@ def menu():
         print(" 状态  尚未配置节点")
     groups=[
         ("安装节点",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS"),(21,"自定义安装 · 地址、端口、域名、证书")]),
-        ("节点管理",[(5,"查看节点链接与安卓配置"),(20,"显示节点码或远程配置码"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
+        ("节点管理",[(5,"查看节点链接与安卓配置"),(20,"安卓离线扫码 / 远程码 / 节点码"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
         ("订阅管理",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
         ("工具管理",[(13,"检测 VPS 的 UDP 连通性"),(16,"BBR + FQ 管理"),(19,"校验本地配置")]),
         ("服务管理",[(14,"服务状态与日志"),(15,"回滚上一个节点版本"),(17,"停用服务"),(18,"启动服务"),(0,"退出")])]
@@ -279,6 +280,69 @@ def menu():
         for n,label in items:
             print(paint(f"{n:2}.","33"),label)
     print(paint("-"*38,"31"))
+
+def qr_lines(grid):
+    # A monospace cell is roughly twice as high as it is wide.
+    rows=list(grid)+[[False]*len(grid)]
+    return ["".join(" ▄▀█"[2*int(top)+int(bottom)] for top,bottom in zip(rows[i],rows[i+1]))
+            for i in range(0,len(grid),2)]
+
+def terminal_frames(name,cfg,cols,rows):
+    for chunk in (260,184,132,96,68,40,24):
+        values=p.frames(name,cfg,chunk=chunk)
+        # Lowercase forces QR byte mode, bounding the size of every frame.
+        side=len(p.matrix("a"*len(values[0])))
+        if side<cols and (side+1)//2+2<=rows:
+            return values
+    raise ValueError("窗口太小，请放大 FinalShell 或使用菜单 5 的 scan.html。")
+
+def android_qrs():
+    import select
+    st=state()
+    p.valid(sys.stdin.isatty() and sys.stdout.isatty() and os.getenv("TERM")!="dumb",
+            "请在交互终端运行 sudo sbm qr，或使用菜单 5 的 scan.html。")
+    cfg=json.loads((CURRENT/"export/android.json").read_text(encoding="utf8"))
+    cols,rows=shutil.get_terminal_size()
+    values=terminal_frames("SBM-"+st["kind"],cfg,cols,rows)
+    cache={}
+    i=0
+    print("\033[?1049h\033[?25l",end="",flush=True)
+    try:
+        while True:
+            if shutil.get_terminal_size()!=(cols,rows):
+                print("\033[0m",end="")
+                raise ValueError("窗口大小已改变，请重新扫码。")
+            if i not in cache:
+                lines=qr_lines(p.matrix(values[i]))
+                cache[i]="\n".join("\033[30;107m"+line+"\033[0m" for line in lines)
+            print(f"\033[H\033[2J安卓离线 {i+1}/{len(values)}  回车退出\n"+cache[i],end="",flush=True)
+            if select.select([sys.stdin],[],[],0.65)[0]:
+                sys.stdin.readline()
+                break
+            i=(i+1)%len(values)
+    finally:
+        print("\033[0m\033[?25h\033[?1049l",end="",flush=True)
+
+def qr_menu():
+    st=state()
+    print("1. 安卓 sing-box 离线扫码（推荐，无需域名）")
+    print("2. 官方远程码（需已托管 HTTPS 配置）")
+    print("3. 通用节点码（不适用于官方安卓扫码）")
+    choice=input("请选择 [回车选 1，0 返回] > ").strip()
+    if choice=="0":return
+    if choice in ("","1"):
+        android_qrs()
+        return
+    p.valid(choice in ("2","3"),"无效选项")
+    if choice=="2":
+        p.valid(st.get("url"),"没有绑定 HTTPS 配置。安卓导入请选择 1，或运行 sudo sbm qr。")
+        audit_url()
+    f=CURRENT/"export"/("remote.txt" if choice=="2" else "node.txt")
+    p.valid(f.exists(),"缺少此链接，请选择 1 导入完整配置。")
+    import qrcode
+    qr=qrcode.QRCode()
+    qr.add_data(f.read_text(encoding="utf8"))
+    qr.print_ascii(invert=True)
 
 def dispatch(key):
     if key in ("1","2","3","4"):setup(p.TYPES[int(key)-1])
@@ -305,15 +369,7 @@ def dispatch(key):
         state();check(CURRENT/"service/server.json")
         for f in (CURRENT/"export").glob("*.json"):check(f)
         print("内核检查通过")
-    elif key=="20":
-        state()
-        print("官方安卓离线扫码请用菜单 5 的 scan.html。")
-        import qrcode
-        target="remote" if input("输入 1 显示官方远程码，2 显示通用节点码 > ")=="1" else "node"
-        if target=="remote":audit_url()
-        f=CURRENT/"export"/(target+".txt")
-        p.valid(f.exists(),"无此链接。请使用 scan.html 离线扫码")
-        qr=qrcode.QRCode();qr.add_data(f.read_text());qr.print_ascii(invert=True)
+    elif key=="20":qr_menu()
     else:p.valid(key=="0","无效菜单项")
 
 def main():
@@ -322,6 +378,9 @@ def main():
     HISTORY.mkdir(parents=True,exist_ok=True)
     lock=(ROOT/".lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    if sys.argv[1:]==["qr"]:
+        android_qrs()
+        return
     if sys.argv[1:]==["link"]:
         show_links()
         return

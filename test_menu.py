@@ -64,4 +64,39 @@ class Menu(unittest.TestCase):
                 d.mkdir()
                 m.enable(d)
                 self.assertEqual(show.call_count,int(tty))
+    def test_android_default(self):
+        with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value=""),patch.object(m,"android_qrs") as show:
+            m.dispatch("20")
+            show.assert_called_once()
+    def test_android_roundtrip(self):
+        from test_sbm import decode
+        cfg={"test":os.urandom(1000).hex()}
+        for cols,rows in [(80,24),(120,40)]:
+            frames=m.terminal_frames("SBM-vless",cfg,cols,rows)
+            self.assertEqual(decode(frames),("SBM-vless",cfg))
+            for value in frames[:1]:
+                grid=p.matrix(value)
+                lines=m.qr_lines(grid)
+                self.assertLess(len(lines),rows-1)
+                self.assertLess(len(grid),cols)
+                pairs={" ": (0,0),"▄":(0,1),"▀":(1,0),"█":(1,1)}
+                recovered=[[pairs[ch][i] for ch in line] for line in lines for i in (0,1)]
+                self.assertEqual(grid,recovered[:len(grid)])
+    def test_small_window(self):
+        with self.assertRaises(ValueError):m.terminal_frames("test",{},30,15)
+    def test_no_remote(self):
+        with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value="2"),patch.object(m,"audit_url") as audit:
+            with self.assertRaisesRegex(ValueError,"HTTPS"):m.dispatch("20")
+            audit.assert_not_called()
+    def test_terminal_loop(self):
+        import io,select
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"export").mkdir()
+            (root/"export/android.json").write_text('{"test":true}')
+            buf=io.StringIO()
+            with patch.dict(os.environ,TERM="xterm"),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((90,36))),patch.object(select,"select",side_effect=[([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True),patch("builtins.input",return_value="1"):
+                m.dispatch("20")
+            self.assertEqual(buf.getvalue().count("\033[H"),2)
+            self.assertIn("\033[?1049l",buf.getvalue())
 if __name__=="__main__":unittest.main()
