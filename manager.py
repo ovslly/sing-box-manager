@@ -83,7 +83,30 @@ def enable(d):
         raise
     if old and old!=d:swap("previous",old)
     print("已启用",d.name,"。导出目录",CURRENT/"export")
-    print("用 SFTP 下载 scan.html 到电脑，离线打开后扫码。")
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            show_links()
+        except (OSError,ValueError):
+            print("服务已启用，读取分享信息失败，请用菜单 5 检查。")
+
+def show_links():
+    state()
+    out=CURRENT/"export"
+    node=out/"node.txt"
+    if node.is_file():
+        section("节点链接")
+        print("含登录凭据，请勿分享或截图。复制下一整行：")
+        print(node.read_text(encoding="utf8").strip())
+        print("菜单 20 可显示二维码。通用链接不含分流规则。")
+    else:
+        print("当前节点没有通用链接，请用以下完整配置。")
+    section("安卓完整配置")
+    print("导入文件",out/"android.json")
+    print("离线扫码",out/"scan.html")
+    print("用 SFTP 下载 scan.html 到电脑打开，再用手机扫码。")
+    if (out/"remote.txt").is_file():
+        print("已设置远程配置，菜单 20 可校验并显示远程码。")
+    print("再次查看：sudo sbm link  或菜单 5")
 
 def state():
     p.valid(CURRENT.is_symlink(),"还没有安装节点")
@@ -237,7 +260,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.2","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.1.3","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -247,7 +270,7 @@ def menu():
         print(" 状态  尚未配置节点")
     groups=[
         ("安装节点",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS"),(21,"自定义安装 · 地址、端口、域名、证书")]),
-        ("节点管理",[(5,"查看配置与安卓离线扫码"),(20,"显示节点码或远程配置码"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
+        ("节点管理",[(5,"查看节点链接与安卓配置"),(20,"显示节点码或远程配置码"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
         ("订阅管理",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
         ("工具管理",[(13,"检测 VPS 的 UDP 连通性"),(16,"BBR + FQ 管理"),(19,"校验本地配置")]),
         ("服务管理",[(14,"服务状态与日志"),(15,"回滚上一个节点版本"),(17,"停用服务"),(18,"启动服务"),(0,"退出")])]
@@ -265,9 +288,8 @@ def dispatch(key):
         p.valid(item in ("1","2","3","4"),"无效协议")
         setup(p.TYPES[int(item)-1],manual=True)
     elif key=="5":
-        state()
-        print("安卓扫码：用 SFTP 下载 scan.html，在电脑离线打开。")
-        print("也可以把 android.json 导入官方安卓客户端。")
+        show_links()
+        print("全部导出文件")
         for f in sorted((CURRENT/"export").iterdir()):print(f)
     elif key in ("6","7","8","9","10","11"):setup(change=["port","reset","target","mode","cert","url"][int(key)-6])
     elif key=="12":audit_url()
@@ -300,6 +322,9 @@ def main():
     HISTORY.mkdir(parents=True,exist_ok=True)
     lock=(ROOT/".lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    if sys.argv[1:]==["link"]:
+        show_links()
+        return
     interactive=sys.stdin.isatty()
     while True:
         menu()

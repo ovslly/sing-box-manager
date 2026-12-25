@@ -40,4 +40,28 @@ class Menu(unittest.TestCase):
                 m.setup(kind)
                 self.assertEqual(answer.call_count,1)
                 enabled.assert_called_once()
+    def test_show_links(self):
+        import io
+        with tempfile.TemporaryDirectory() as t,patch.object(m,"CURRENT",Path(t)),patch.object(m,"state",return_value={"kind":"vless"}):
+            d=Path(t)/"export"
+            d.mkdir()
+            link="vless://demo@example.org:443?security=reality#SBM-vless"
+            (d/"node.txt").write_text(link)
+            (d/"remote.txt").write_text("sing-box://import-remote-profile?url=secret")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                m.dispatch("5")
+            self.assertIn(link,out.getvalue().splitlines())
+            self.assertNotIn("secret",out.getvalue())
+            self.assertIn(str(d/"android.json"),out.getvalue())
+            (d/"node.txt").unlink()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                m.dispatch("5")
+            self.assertIn("scan.html",out.getvalue())
+    def test_auto_link_tty_only(self):
+        for tty in (False,True):
+            with tempfile.TemporaryDirectory() as t,patch.object(m,"HISTORY",Path(t)),patch.object(m,"CURRENT",Path(t)/"current"),patch.object(m,"service_ready"),patch.object(m,"swap"),patch.object(m,"run"),patch.object(m.subprocess,"run",return_value=types.SimpleNamespace(returncode=1)),patch.object(m.time,"sleep"),patch.object(sys.stdin,"isatty",return_value=True),patch.object(sys.stdout,"isatty",return_value=tty),patch.object(m,"show_links") as show:
+                d=Path(t)/"version"
+                d.mkdir()
+                m.enable(d)
+                self.assertEqual(show.call_count,int(tty))
 if __name__=="__main__":unittest.main()

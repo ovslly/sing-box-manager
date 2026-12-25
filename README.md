@@ -1,6 +1,6 @@
-# sing-box-manager 0.1.2 · Ubuntu 个人测试版
+# sing-box-manager 0.1.3 · Ubuntu 个人测试版
 
-一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。0.1.1 已在 Ubuntu 20.04 做过回环测试。0.1.2 新菜单仍需实机验收。不要直接覆盖在用的八合一服务。
+一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。0.1.1 已在 Ubuntu 20.04 做过回环测试。0.1.3 新菜单仍需实机验收。不要直接覆盖在用的八合一服务。
 
 ## 一键安装或更新菜单
 
@@ -14,13 +14,23 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager
 
 在源码目录下，仅安装程序可用 sudo bash install.sh --no-menu。以后用 sudo sbm 打开菜单。安装脚本检查冲突并用预置 SHA256 校验官方核心。脚本会安装必要的 Ubuntu 软件包，使用 /opt/sbm、/etc/sbm 和单独的低权限 sbm.service，默认不调整防火墙、不自动改内核参数。若软件源缺 python3-qrcode，请先确认 Ubuntu universe 可用。安装中断时先检查残留，脚本不会覆盖同名服务。
 
-已装 0.1.1 时，退出旧菜单后在新版源码目录运行 `sudo bash install.sh --update-menu`。仅更新 manager.py，备份到 /opt/sbm/manager.py.previous，保留原节点和核心，不重启服务。若旧版依赖有改动，脚本将拒绝更新。直接运行 `sudo bash install.sh` 会检测已安装的 SBM，询问是否更新管理菜单。
+已装 0.1.1 或 0.1.2 时，退出旧菜单后在新版源码目录运行 `sudo bash install.sh --update-menu`。仅更新 manager.py，备份到 /opt/sbm/manager.py.previous，保留原节点和核心，不重启服务。若旧版依赖有改动，脚本将拒绝更新。直接运行 `sudo bash install.sh` 会检测已安装的 SBM，询问是否更新管理菜单。
 
 ## 终端菜单
 
 在 FinalShell 交互终端运行 `sudo sbm`。按数字选协议，核对后输入 y。只更新菜单不会生成新节点，重新安装节点会更换凭据。
 快速模式默认 443、国内直连、海外走 VPS。会请求 api.ipify.org，失败改用 ipv4.icanhazip.com 获取出口 IPv4。这些服务可以看到出口 IP。NAT、端口转发或多网卡场景须核对云控制台入站地址，地址不符请取消并选 21。无法检测时可手填。菜单 21 可手动填写地址、端口及证书参数，管道输入保留旧版交互顺序。
 
+
+## 直接复制节点链接
+
+在交互终端启用节点后，支持通用链接的协议会直接显示一整行分享链接。已安装的节点无需重新创建。更新菜单后，选 5 或运行以下命令：
+
+```bash
+sudo sbm link
+```
+
+旧版本也可以运行 `sudo cat /etc/sbm/current/export/node.txt; echo`。链接含有登录凭据，注意终端回滚记录和会话录制。自动化安装不会自动打印链接。安卓使用国内直连规则时，请导入完整配置。
 
 ## 节点和扫码
 
