@@ -2,15 +2,17 @@
 
 一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。0.1.1 已在 Ubuntu 20.04 做过回环测试。0.1.2 新菜单仍需实机验收。不要直接覆盖在用的八合一服务。
 
-## 从自己的 GitHub 部署
+## 一键安装或更新菜单
 
-不要提交密钥、真实节点或任何导出文件。在 VPS 使用已授权的只读部署密钥克隆后进入仓库。也可通过 SFTP 上传本包后解压。以可信代码为前提，运行
+在装有 Git 的 Ubuntu VPS 上退出旧菜单，再执行以下命令。公开仓库无需 GitHub 账号或令牌。
 
 ```bash
-sudo bash install.sh
+d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh"
 ```
 
-仅安装程序可用 sudo bash install.sh --no-menu。以后用 sudo sbm 打开菜单。安装脚本检查冲突并用预置 SHA256 校验官方核心。脚本会安装必要的 Ubuntu 软件包，使用 /opt/sbm、/etc/sbm 和单独的低权限 sbm.service，默认不调整防火墙、不自动改内核参数。若软件源缺 python3-qrcode，请先确认 Ubuntu universe 可用。安装中断时先检查残留，脚本不会覆盖同名服务。
+首次安装后选择 1 进入无域名 REALITY。已有节点只想更新菜单时，按提示确认菜单更新即可，无需重新创建节点。请勿将密钥、节点链接、二维码或导出配置上传到公开仓库。
+
+在源码目录下，仅安装程序可用 sudo bash install.sh --no-menu。以后用 sudo sbm 打开菜单。安装脚本检查冲突并用预置 SHA256 校验官方核心。脚本会安装必要的 Ubuntu 软件包，使用 /opt/sbm、/etc/sbm 和单独的低权限 sbm.service，默认不调整防火墙、不自动改内核参数。若软件源缺 python3-qrcode，请先确认 Ubuntu universe 可用。安装中断时先检查残留，脚本不会覆盖同名服务。
 
 已装 0.1.1 时，退出旧菜单后在新版源码目录运行 `sudo bash install.sh --update-menu`。仅更新 manager.py，备份到 /opt/sbm/manager.py.previous，保留原节点和核心，不重启服务。若旧版依赖有改动，脚本将拒绝更新。直接运行 `sudo bash install.sh` 会检测已安装的 SBM，询问是否更新管理菜单。
 
@@ -52,12 +54,6 @@ GitHub Actions 选择 Ubuntu smoke tests → Run workflow，在临时 Ubuntu 22.
 
 本版未提供多账号、自动地区库、远程配置托管、证书自动续签或自定义分流编辑器。未验证外部客户端 URI 支持、Apple 实机或真实运营商通话。
 
-## 从个人私有库安装
-
-在能够读取此仓库的 VPS 上执行下列命令。HTTPS 提示输入密码时使用有本仓库内容读取权限的 GitHub 令牌。不要把令牌写入命令、截图或聊天。
-
-```bash
-d=$(mktemp -d) && git -c credential.helper= clone --depth 1 https://ovslly@github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh"
-```
+## 系统兼容性
 
 Ubuntu 20.04 使用系统自带 Python 3.8 和 python3-cryptography 2.8，需启用 universe。安装前确认系统仍在接收安全维护。暂未完成该版本实机安装验收。
