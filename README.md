@@ -1,6 +1,6 @@
-# sing-box-manager 0.1.4 · Ubuntu 个人测试版
+# sing-box-manager 0.1.5 · Ubuntu 个人测试版
 
-一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。0.1.1 已在 Ubuntu 20.04 做过回环测试。0.1.4 新菜单仍需实机验收。不要直接覆盖在用的八合一服务。
+一次启用一个协议、一个个人账户，选择新协议会生成新凭据并替换当前版本。使用官方 sing-box v1.14.11。首选空白 Ubuntu 24.04 LTS，另提供 20.04 兼容测试，支持 22.04、26.04 LTS 和 Debian 12/13，amd64 或 arm64，要求 systemd、Python 3.8+、支持 IPv6 双栈监听。0.1.1 已在 Ubuntu 20.04 做过回环测试。0.1.5 新菜单仍需实机验收。不要直接覆盖在用的八合一服务。
 
 ## 一键安装或更新菜单
 
@@ -14,7 +14,7 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager
 
 在源码目录下，仅安装程序可用 sudo bash install.sh --no-menu。以后用 sudo sbm 打开菜单。安装脚本检查冲突并用预置 SHA256 校验官方核心。脚本会安装必要的 Ubuntu 软件包，使用 /opt/sbm、/etc/sbm 和单独的低权限 sbm.service，默认不调整防火墙、不自动改内核参数。若软件源缺 python3-qrcode，请先确认 Ubuntu universe 可用。安装中断时先检查残留，脚本不会覆盖同名服务。
 
-已装 0.1.1 至 0.1.3 时，退出旧菜单后在新版源码目录运行 `sudo bash install.sh --update-menu`。仅更新 manager.py，备份到 /opt/sbm/manager.py.previous，保留原节点和核心，不重启服务。若旧版依赖有改动，脚本将拒绝更新。直接运行 `sudo bash install.sh` 会检测已安装的 SBM，询问是否更新管理菜单。
+已装 0.1.1 至 0.1.4 时，退出旧菜单后在新版源码目录运行 `sudo bash install.sh --update-menu`。仅更新 manager.py，备份到 /opt/sbm/manager.py.previous，保留原节点和核心，不重启服务。若旧版依赖有改动，脚本将拒绝更新。直接运行 `sudo bash install.sh` 会检测已安装的 SBM，询问是否更新管理菜单。
 
 ## 终端菜单
 
@@ -26,9 +26,10 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager
 
 已有节点时，更新菜单后退出到命令行，执行 `sudo sbm qr`。也可选 **20 → 1**。放大 SSH 窗口，关闭背景图片或透明效果，使用等宽字体。打开支持 QRS 的官方安卓客户端内置扫码器，对准同一位置等待收齐多帧。导入完成后在终端按回车结束。二维码包含节点凭据，请勿录屏、公开或上传。
 
-- 1（默认）直接从当前 android.json 生成离线多帧码，保留分流，无需域名或 HTTPS 托管。窗口越大，一般需要的帧数越少。
+- 1（默认）直接从当前 android.json 生成离线多帧码，保留分流，无需域名或 HTTPS 托管。0.1.5 降低每帧密度，黑白居中显示，数据帧之后轮播相邻数据块的异或补帧。手机显示的是解出的数据块比例，不必扫齐每个补帧。更新后请关闭旧扫描界面再重新扫描。
 - 2 只用于已自行托管的远程配置。旧版 20 → 1 提示“未设置远程配置”时，请先更新菜单，再使用新版选项 1。
 - 3 是供其他兼容客户端使用的通用节点码。官方安卓的普通单码入口要求 sing-box://import-remote-profile，不能直接扫 vless://。
+- 4 或 `sudo sbm qr-file` 会在 VPS 的 /tmp 下创建仅文件所有者可读写的随机命名 SVG。建议从日常 SFTP 登录账户执行 sudo 命令，文件会归该用户所有。若直接登录 root 执行，文件归 root。按输出路径用 SFTP 下载到电脑，用浏览器打开，关闭终端扫码界面，重新进入手机扫码器，确保整个静态码和白边都入镜。配置较大时请用 JSON 导入。SVG 包含完整凭据，使用后删除电脑和服务器上的副本。
 - 0 返回。若二维码变形可下载 scan.html 到电脑打开并选 Android QRS。若客户端只支持远程链接或持续提示 URL 无效，请把 /etc/sbm/current/export/android.json 安全传到手机，按本地文件导入。不要将配置放在公开仓库。
 
 ## 直接复制节点链接

@@ -99,4 +99,29 @@ class Menu(unittest.TestCase):
                 m.dispatch("20")
             self.assertEqual(buf.getvalue().count("\033[H"),2)
             self.assertIn("\033[?1049l",buf.getvalue())
+    def test_recovery_cycle(self):
+        import base64,struct
+        from test_sbm import decode
+        cfg={"payload":os.urandom(700).hex()}
+        values=m.terminal_frames("node",cfg,120,40)
+        self.assertLessEqual(len(p.matrix(values[0])),57)
+        raw=[base64.b64decode(v) for v in values]
+        for seed in range(len(raw)):
+            known={seed:raw[seed][20:]}
+            packets=[base64.b64decode(v) for v in m.repair_frames(values)]
+            for _ in range(len(raw)):
+                for pkt in packets:
+                    degree,a,b=struct.unpack_from("<3I",pkt)
+                    self.assertEqual(degree,2)
+                    self.assertEqual(pkt[12:24],raw[0][8:20])
+                    if b in known:a,b=b,a
+                    if a in known:known[b]=bytes(x^y for x,y in zip(known[a],pkt[24:]))
+            self.assertEqual([known[i] for i in range(len(raw))],[r[20:] for r in raw])
+        self.assertEqual(decode(values),("node",cfg))
+    def test_static_profile(self):
+        from test_sbm import decode
+        cfg={"payload":os.urandom(1024).hex()}
+        single=m.static_frame("node",cfg)
+        self.assertEqual(decode([single]),("node",cfg))
+        self.assertLessEqual(len(p.matrix(single)),185)
 if __name__=="__main__":unittest.main()

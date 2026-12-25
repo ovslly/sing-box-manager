@@ -102,6 +102,7 @@ def show_links():
         print("当前节点没有通用链接，请用以下完整配置。")
     section("安卓完整配置")
     print("直接扫码：sudo sbm qr  或菜单 20 → 1（无需远程配置）")
+    print("终端扫码卡住时：sudo sbm qr-file  导出静态二维码")
     print("导入文件",out/"android.json")
     print("离线扫码",out/"scan.html")
     print("用 SFTP 下载 scan.html 到电脑打开，再用手机扫码。")
@@ -261,7 +262,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.4","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.1.5","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -287,14 +288,58 @@ def qr_lines(grid):
     return ["".join(" ▄▀█"[2*int(top)+int(bottom)] for top,bottom in zip(rows[i],rows[i+1]))
             for i in range(0,len(grid),2)]
 
+def repair_frames(values):
+    """Degree-two QRS blocks. A known neighbour can recover a missing block."""
+    import base64,struct
+    raw=[base64.b64decode(v) for v in values]
+    result=[]
+    for i in range(len(raw)-1):
+        data=bytes(a^b for a,b in zip(raw[i][20:],raw[i+1][20:]))
+        packet=struct.pack("<3I",2,i,i+1)+raw[i][8:20]+data
+        result.append(base64.b64encode(packet).decode("ascii"))
+    return result
+
+def static_frame(name,cfg):
+    import base64,struct
+    # QR version 40-M fits 2331 bytes including base64 and the QRS header.
+    frames=p.frames(name,cfg,chunk=1726)
+    p.valid(len(frames)==1,"配置超出静态码容量，请使用 sudo sbm qr 或导入 android.json。")
+    raw=base64.b64decode(frames[0])
+    size=struct.unpack_from("<I",raw,12)[0]
+    return base64.b64encode(raw[:20+size]).decode("ascii")
+
+def qr_file():
+    st=state()
+    cfg=json.loads((CURRENT/"export/android.json").read_text(encoding="utf8"))
+    value=static_frame("SBM-"+st["kind"],cfg)
+    grid=p.matrix(value)
+    size=len(grid)
+    path="".join(f"M{x} {y}h1v1h-1z" for y,row in enumerate(grid) for x,v in enumerate(row) if v)
+    svg=(f'<svg xmlns="http://www.w3.org/2000/svg" width="{size*6}" height="{size*6}" '
+         f'viewBox="0 0 {size} {size}" shape-rendering="crispEdges">'
+         '<rect width="100%" height="100%" fill="white"/>'
+         f'<path fill="black" d="{path}"/></svg>')
+    fd,filename=tempfile.mkstemp(prefix="sbm-android-",suffix=".svg",dir="/tmp")
+    try:
+        with os.fdopen(fd,"w",encoding="ascii") as out:
+            out.write(svg)
+            out.flush()
+            if "SUDO_UID" in os.environ:
+                os.fchown(out.fileno(),int(os.environ["SUDO_UID"]),-1)
+    except BaseException:
+        Path(filename).unlink(missing_ok=True)
+        raise
+    print("完整配置静态码（含密钥，请勿分享）")
+    print(filename)
+    print("用 SFTP 下载到电脑，浏览器打开并缩放至完整显示。扫码后删除两端副本。")
+
 def terminal_frames(name,cfg,cols,rows):
-    for chunk in (260,184,132,96,68,40,24):
+    for chunk in (84,66,42,24,16):
         values=p.frames(name,cfg,chunk=chunk)
-        # Lowercase forces QR byte mode, bounding the size of every frame.
-        side=len(p.matrix("a"*len(values[0])))
+        side=len(p.matrix("a"*(len(values[0])+8)))
         if side<cols and (side+1)//2+2<=rows:
             return values
-    raise ValueError("窗口太小，请放大 FinalShell 或使用菜单 5 的 scan.html。")
+    raise ValueError("窗口太小，请放大 FinalShell 或使用 sudo sbm qr-file。")
 
 def android_qrs():
     import select
@@ -304,19 +349,29 @@ def android_qrs():
     cfg=json.loads((CURRENT/"export/android.json").read_text(encoding="utf8"))
     cols,rows=shutil.get_terminal_size()
     values=terminal_frames("SBM-"+st["kind"],cfg,cols,rows)
+    needed=len(values)
+    width=len(p.matrix("a"*(len(values[0])+8)))
+    values+=repair_frames(values)
     cache={}
     i=0
-    print("\033[?1049h\033[?25l",end="",flush=True)
+    print("\033[?1049h\033[?25l\033[2J",end="",flush=True)
     try:
         while True:
             if shutil.get_terminal_size()!=(cols,rows):
                 print("\033[0m",end="")
                 raise ValueError("窗口大小已改变，请重新扫码。")
             if i not in cache:
-                lines=qr_lines(p.matrix(values[i]))
-                cache[i]="\n".join("\033[30;107m"+line+"\033[0m" for line in lines)
-            print(f"\033[H\033[2J安卓离线 {i+1}/{len(values)}  回车退出\n"+cache[i],end="",flush=True)
-            if select.select([sys.stdin],[],[],0.65)[0]:
+                grid=p.matrix(values[i])
+                lines=qr_lines(grid)
+                # Keep the white margin and the centre fixed for repair frames too.
+                left=" "*((cols-width)//2)
+                height=(width+1)//2
+                pad=(height-len(lines))//2
+                lines=[""]*pad+lines+[""]*(height-pad-len(lines))
+                cache[i]="\n".join(left+"\033[30;107;38;2;0;0;0;48;2;255;255;255m"+line.center(width)+"\033[0m" for line in lines)
+            kind="数据" if i<needed else "补帧"
+            print(f"\033[H{kind} {i+1}/{len(values)}  回车退出\033[K\n"+cache[i],end="",flush=True)
+            if select.select([sys.stdin],[],[],0.85)[0]:
                 sys.stdin.readline()
                 break
             i=(i+1)%len(values)
@@ -328,10 +383,14 @@ def qr_menu():
     print("1. 安卓 sing-box 离线扫码（推荐，无需域名）")
     print("2. 官方远程码（需已托管 HTTPS 配置）")
     print("3. 通用节点码（不适用于官方安卓扫码）")
+    print("4. 导出安卓静态二维码（用电脑浏览器打开）")
     choice=input("请选择 [回车选 1，0 返回] > ").strip()
     if choice=="0":return
     if choice in ("","1"):
         android_qrs()
+        return
+    if choice=="4":
+        qr_file()
         return
     p.valid(choice in ("2","3"),"无效选项")
     if choice=="2":
@@ -378,6 +437,9 @@ def main():
     HISTORY.mkdir(parents=True,exist_ok=True)
     lock=(ROOT/".lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    if sys.argv[1:]==["qr-file"]:
+        qr_file()
+        return
     if sys.argv[1:]==["qr"]:
         android_qrs()
         return
