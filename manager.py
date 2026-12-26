@@ -141,11 +141,11 @@ def show_links():
     else:
         print("当前节点没有通用链接，请用以下完整配置。")
     section("安卓完整配置")
-    print(f"直接扫码：sudo {CLI} qr  或菜单 20 → 1（无需远程配置）")
-    print(f"终端扫码卡住时：sudo {CLI} qr-file  导出静态二维码")
+    print(f"SSH 静态扫码  sudo {CLI} qr  或菜单 20 → 1（二维码含凭据）")
+    print(f"小窗口可用 sudo {CLI} qr-anim 切换多帧轮播")
     print("导入文件",out/"android.json")
     print("离线扫码",out/"scan.html")
-    print("用 SFTP 下载 scan.html 到电脑打开，再用手机扫码。")
+    print("如需浏览器备用方案，可用 SFTP 下载 scan.html。")
     if (out/"remote.txt").is_file():
         print("已设置远程配置，菜单 20 → 2 可校验并显示远程码。")
     print(f"再次查看：sudo {CLI} link  或菜单 5")
@@ -302,7 +302,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.7","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.1.8","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -340,10 +340,10 @@ def repair_frames(values):
         result.append(base64.b64encode(packet).decode("ascii"))
     return result
 
-def static_frame(name,cfg):
+def static_frame(name,cfg,chunk=1726):
     import base64,struct
     # QR version 40-M fits 2331 bytes including base64 and the QRS header.
-    frames=p.frames(name,cfg,chunk=1726)
+    frames=p.frames(name,cfg,chunk=chunk)
     p.valid(len(frames)==1,f"配置超出静态码容量，请使用 sudo {CLI} qr 或导入 android.json。")
     raw=base64.b64decode(frames[0])
     size=struct.unpack_from("<I",raw,12)[0]
@@ -424,11 +424,66 @@ def terminal_frames(name,cfg,cols,rows):
             return values
     raise ValueError(f"窗口太小，请放大 FinalShell 或使用 sudo {CLI} qr-file。")
 
-def android_qrs(diagnostic=False):
+def static_grids(name,cfg):
+    """Prefer normal ECC. Fall back to QR-L only if it saves terminal space."""
+    import qrcode
+    # Max 2953 bytes at version 40-L, including the base64 QRS header.
+    try:
+        value=static_frame(name,cfg,chunk=2194)
+    except ValueError:
+        return []
+    grids=[]
+    if len(value)<=2331:
+        grids.append(p.matrix(value))
+    small=qrcode.QRCode(border=4,error_correction=qrcode.constants.ERROR_CORRECT_L)
+    small.add_data(value,optimize=0)
+    grid=small.get_matrix()
+    if not grids or len(grid)<len(grids[0]):
+        grids.append(grid)
+    return grids
+
+def terminal_static(name,cfg):
+    """One local QRS frame. Return False only on explicit multi-frame selection."""
+    import select
+    grids=static_grids(name,cfg)
+    previous=None
+    print("\033[?1049h\033[?25l",end="",flush=True)
+    try:
+        while True:
+            cols,rows=shutil.get_terminal_size()
+            if previous!=(cols,rows):
+                previous=cols,rows
+                grid=next((g for g in grids if len(g)<cols and (len(g)+1)//2+2<=rows),None)
+                if grid:
+                    lines=qr_lines(grid)
+                    left=" "*((cols-len(grid))//2)
+                    white="\033[30;107;38;2;0;0;0;48;2;255;255;255m"
+                    body="\r\n".join(left+white+line+"\033[0m" for line in lines)
+                    title=f"SSH  {name}  |  回车退出  |  M + 回车切换多帧"
+                    # Leave the bottom row blank and the input cursor above the code.
+                    if cols<80:title="SSH  Enter: exit  M: multi"
+                    screen=title+"\r\n"+body+"\033[H"
+                else:
+                    if grids:
+                        n=len(grids[-1])
+                        screen=(f"当前 {cols} 列 × {rows} 行，静态码需要至少 {n+1} 列 × {(n+1)//2+2} 行。\r\n"
+                                "请最大化终端窗口或缩小字号，调整后自动显示。")
+                    else:
+                        screen="完整配置超出单张二维码容量。"
+                    screen+="\r\nM + 回车切换多帧，直接回车退出。"
+                print("\033[2J\033[H"+screen,end="",flush=True)
+            if select.select([sys.stdin],[],[],0.4)[0]:
+                return sys.stdin.readline().strip().lower()!="m"
+    finally:
+        print("\033[0m\033[?25h\033[?1049l",end="",flush=True)
+
+def android_qrs(diagnostic=False,*,animated=False):
     import select
     p.valid(sys.stdin.isatty() and sys.stdout.isatty() and os.getenv("TERM")!="dumb",
             f"请在交互终端运行 sudo {CLI} qr，或使用菜单 5 的 scan.html。")
     name,cfg=checked_payload(diagnostic)
+    if not animated and terminal_static(name,cfg):
+        return
     cols,rows=shutil.get_terminal_size()
     values=terminal_frames(name,cfg,cols,rows)
     needed=len(values)
@@ -464,7 +519,7 @@ def android_qrs(diagnostic=False):
 
 def qr_menu():
     st=state()
-    print("1. 安卓 sing-box 离线扫码（推荐，无需域名）")
+    print("1. 安卓 sing-box 静态码（直接在 SSH 扫码，推荐）")
     print("2. 官方远程码（需已托管 HTTPS 配置）")
     print("3. 通用节点码（不适用于官方安卓扫码）")
     print("4. 导出安卓静态二维码（用电脑浏览器打开）")
@@ -472,10 +527,14 @@ def qr_menu():
     print("6. 导出 TEST 静态码（仅用于排查）")
     print("7. 安卓 IPv4 测试扫码（保留当前分流）")
     print("8. 导出 IPv4 测试静态码（保留当前分流）")
+    print("9. 安卓多帧轮播（窗口较小时使用）")
     choice=input("请选择 [回车选 1，0 返回] > ").strip()
     if choice=="0":return
     if choice in ("","1"):
         android_qrs()
+        return
+    if choice=="9":
+        android_qrs(animated=True)
         return
     if choice=="4":
         qr_file()
@@ -529,7 +588,9 @@ def dispatch(key):
 def main():
     if sys.argv[1:] in (["help"],["--help"],["-h"]):
         print(f"sudo {CLI}                  打开菜单")
-        print(f"sudo {CLI} qr | qr-file     安卓扫码或导出静态码")
+        print(f"sudo {CLI} qr               在 SSH 中显示安卓单张静态码")
+        print(f"sudo {CLI} qr-anim          小窗口多帧轮播")
+        print(f"sudo {CLI} qr-file          另存静态码为 SVG 文件")
         print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
         print(f"sudo {CLI} qr4 | qr4-file   安卓 IPv4 测试，保留当前分流")
         print(f"sudo {CLI} refresh-android  刷新安卓配置，保留原节点")
@@ -543,7 +604,8 @@ def main():
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if sys.argv[1:]:
         commands={"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
-                  "qr":android_qrs,"qr-file":qr_file,"qr-test":lambda:android_qrs(True),
+                  "qr":android_qrs,"qr-anim":lambda:android_qrs(animated=True),
+                  "qr-file":qr_file,"qr-test":lambda:android_qrs(True),
                   "qr-test-file":lambda:qr_file(True),
                   "qr4":lambda:android_qrs("ipv4"),"qr4-file":lambda:qr_file("ipv4")}
         p.valid(len(sys.argv)==2 and sys.argv[1] in commands,f"无效命令，请运行 {CLI} help")

@@ -19,6 +19,16 @@ with tempfile.TemporaryDirectory() as td:
         import re,contextlib,io
         from unittest.mock import patch
         from test_menu import m
+        # Decode the terminal cells as top/bottom pixels, not the original matrix.
+        for grid in m.static_grids("SBM-"+k,cfg):
+            lines=m.qr_lines(grid)
+            dots=np.array([[" ▄▀█".index(c) for c in line] for line in lines],dtype=np.uint8)
+            image=np.empty((2*len(lines),len(grid)),dtype=np.uint8)
+            image[0::2]=255-255*(dots>>1)
+            image[1::2]=255-255*(dots&1)
+            r=zxingcpp.read_barcode(np.kron(image,np.ones((5,5),dtype=np.uint8)))
+            assert r and t.decode([r.text])==("SBM-"+k,cfg)
+            print(k,"SSH OK",len(grid)+1,len(lines)+2)
         out=d/"export"
         out.mkdir(exist_ok=True)
         (out/"android.json").write_text(json.dumps(cfg))

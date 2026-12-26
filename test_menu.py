@@ -115,6 +115,41 @@ class Menu(unittest.TestCase):
         with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value="2"),patch.object(m,"audit_url") as audit:
             with self.assertRaisesRegex(ValueError,"HTTPS"):m.dispatch("20")
             audit.assert_not_called()
+    def test_static_screen(self):
+        import io,select
+        from test_sbm import decode
+        cfg={"type":"tun","payload":"fixture"}
+        grids=m.static_grids("SBM-vless",cfg)
+        self.assertTrue(grids)
+        minimum=len(grids[-1])
+        sizes=[os.terminal_size((minimum,30)),os.terminal_size((205,100))]
+        sizes.append(sizes[-1])
+        with patch.object(m.shutil,"get_terminal_size",side_effect=sizes),patch.object(select,"select",side_effect=[([],[],[]),([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertTrue(m.terminal_static("SBM-vless",cfg))
+        display=out.getvalue()
+        self.assertIn("缩小字号",display)
+        self.assertEqual(display.count("SSH"),1)
+        self.assertEqual(display.count("\033[2J"),2)
+        self.assertIn("\033[?1049l",display)
+        self.assertIn("▀",display)
+        self.assertNotIn("补帧",display)
+        self.assertEqual(decode([m.static_frame("SBM-vless",cfg)]),("SBM-vless",cfg))
+
+    def test_static_too_small(self):
+        import io,select
+        with patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((72,18))),patch.object(select,"select",return_value=([1],[],[])),patch.object(sys,"stdin",io.StringIO("m\n")),contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(m.terminal_static("SBM-vless",{"payload":os.urandom(800).hex()}))
+        self.assertNotIn("▀",out.getvalue())
+        self.assertIn("\033[?1049l",out.getvalue())
+        self.assertEqual(m.static_grids("large",{"payload":os.urandom(5000).hex()}),[])
+
+    def test_static_restore_on_interrupt(self):
+        import io,select
+        with patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((220,110))),patch.object(select,"select",side_effect=KeyboardInterrupt),contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(KeyboardInterrupt):
+                m.terminal_static("SBM-vless",{})
+        self.assertIn("\033[?1049l",out.getvalue())
+
     def test_terminal_loop(self):
         import io,select
         with tempfile.TemporaryDirectory() as d:
@@ -122,7 +157,7 @@ class Menu(unittest.TestCase):
             (root/"export").mkdir()
             (root/"export/android.json").write_text('{"test":true}')
             buf=io.StringIO()
-            with patch.dict(os.environ,TERM="xterm"),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((90,36))),patch.object(select,"select",side_effect=[([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True),patch("builtins.input",return_value="1"):
+            with patch.dict(os.environ,TERM="xterm"),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((90,36))),patch.object(select,"select",side_effect=[([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True),patch("builtins.input",return_value="9"):
                 m.dispatch("20")
             self.assertEqual(buf.getvalue().count("\033[H"),2)
             self.assertIn("\033[?1049l",buf.getvalue())
