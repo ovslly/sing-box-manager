@@ -27,7 +27,7 @@ main() {
     src="$work/source"
     archive="$work/source.tar.gz"
     mkdir "$src"
-    echo "正在下载 $repo v0.3.0 ($ref)…"
+    echo "正在下载 $repo v0.4.0 ($ref)…"
     if curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 10 --max-time 90 \
         "https://codeload.github.com/$repo/tar.gz/$ref" -o "$archive"; then
         tar -xzf "$archive" -C "$src" --strip-components=1 --no-same-owner --no-same-permissions

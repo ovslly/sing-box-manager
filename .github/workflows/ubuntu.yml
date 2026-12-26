@@ -48,3 +48,35 @@ jobs:
           printf '18\n' | sudo sbm
           sudo systemctl is-active sbm
           printf '17\n' | sudo sbm
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 47eceff77eca93237a0b63cdc786f31572a4dddc
+          path: previous-release
+          persist-credentials: false
+      - name: Upgrade a live v0.3.0 fixture through the pinned bootstrap
+        run: |
+          sudo bash previous-release/install.sh --no-menu
+          printf '2\n127.0.0.1\n38443\n\n\n\ny\n' | sudo sbm
+          before=$(systemctl show sbm --property=MainPID --value)
+          test "$before" -gt 0
+          sudo sha256sum /etc/sbm/current/service/{server.json,cert.pem,key.pem} /opt/sbm/sing-box > /tmp/sbm-ci-before
+          bash sb.sh --update-android
+          sudo sha256sum --check /tmp/sbm-ci-before
+          test "$before" = "$(systemctl show sbm --property=MainPID --value)"
+          sudo sbm check
+          sudo grep -q com.google.android.youtube /etc/sbm/current/export/android.json
+          sudo test -s /etc/sbm/current/export/android-lite.json
+          printf '11\nhttps://example.org/test.json\n' | sudo sbm
+          printf '11\n\n' | sudo sbm
+          test "$before" = "$(systemctl show sbm --property=MainPID --value)"
+          printf 'REVERT\n' | sudo sbm revert
+          sudo cmp /opt/sbm/manager.py previous-release/manager.py
+          test "$before" = "$(systemctl show sbm --property=MainPID --value)"
+          printf '17\n' | sudo sbm
