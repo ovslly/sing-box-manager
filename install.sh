@@ -35,9 +35,6 @@ if [[ -x /opt/sbm/sing-box && -f /opt/sbm/manager.py && -x /usr/local/bin/sbm &&
     exit 0
 fi
 [[ ${1:-} != --update-menu && ${1:-} != --update-android ]] || { echo '未找到完整的 SBM 安装，请先检查原安装。';exit 1; }
-if [[ -r /proc/sys/net/ipv6/conf/all/disable_ipv6 ]] && [[ $(cat /proc/sys/net/ipv6/conf/all/disable_ipv6) == 1 ]]; then
-    echo '当前系统关闭了 IPv6，本版要求双栈监听，已停止。'; exit 1
-fi
 case "$(uname -m)" in
  x86_64) arch=amd64; digest=4ee312005becc6cdb9315508f42238d2908eac62cde895d2000aa278ec7feeec ;;
  aarch64|arm64) arch=arm64; digest=ec4d676f4f92b6f75065eb9b8e5ea9a3f4181d0624ba1517b5bebd4409bf4182 ;;

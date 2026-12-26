@@ -10,6 +10,35 @@ APPS=["org.telegram.messenger","org.telegram.messenger.web","org.thunderdog.chal
 def valid(ok,msg):
     if not ok: raise ValueError(msg)
 
+VERSION="0.3.0"
+SCHEMA=1
+TEMPLATE=2
+PROFILES={"standard":"标准 1.14+", "compat":"兼容 1.13", "preview":"测试 1.15", "lite":"轻量 1.13+"}
+# A small built-in suffix list, not a replacement for a full mainland IP database.
+LOCAL_SUFFIX=["cn","baidu.com","bdstatic.com","bilibili.com","hdslb.com","qq.com","qpic.cn",
+              "weixin.com","wechat.com","taobao.com","tmall.com","alicdn.com","alipay.com",
+              "jd.com","360buyimg.com","douyin.com","douyincdn.com","bytedance.com","byteimg.com",
+              "toutiao.com","163.com","126.com","mi.com","xiaomi.com","meituan.com","amap.com",
+              "zhihu.com","zhimg.com","weibo.com","sina.com.cn","aliyun.com","tencent.com",
+              "xiaohongshu.com","xhscdn.com","pinduoduo.com","yangkeduo.com","kuaishou.com"]
+
+def migrate_state(data):
+    valid(isinstance(data,dict),"节点状态格式不正确，已停止写入")
+    st=dict(data)
+    version=st.get("schema_version",0)
+    valid(type(version) is int and 0<=version<=SCHEMA,"未知状态版本，请先升级管理程序")
+    if version==0:
+        st.update(schema_version=1)
+        st.setdefault("profile","standard")
+        st.setdefault("split",True)
+        st.setdefault("template_version",1)
+    valid(st.get("kind") in TYPES and type(st.get("port")) is int and 1<=st["port"]<=65535,
+          "节点协议或端口无效")
+    valid(type(st.get("split")) is bool and st.get("profile") in PROFILES,"未知分流模式或模板")
+    valid(type(st.get("template_version")) is int and 1<=st["template_version"]<=TEMPLATE,
+          "无法读取该模板版本，保留原文件")
+    return st
+
 def host(s):
     try: return str(ipaddress.ip_address(s))
     except ValueError:
@@ -78,12 +107,13 @@ def render(st,d):
             valid(hashlib.sha256(__import__('ssl').PEM_cert_to_DER_cert((d/"cert.pem").read_text())).hexdigest()==st['pin'],"证书指纹变化")
             tls["certificate"]=(d/"cert.pem").read_text().splitlines()
         if k in ("hysteria2","tuic"): tls["alpn"]=server["alpn"]=["h3"]
-    inbound=dict(type=k,tag="in",listen="::",listen_port=st["port"],users=[dict(name="owner",**user)],tls=server)
+    inbound=dict(type=k,tag="in",listen=st.get("listen","::"),listen_port=st["port"],users=[dict(name="owner",**user)],tls=server)
     out=dict(type=k,tag="proxy",server=st["addr"],server_port=st["port"],tls=tls,**user)
     if k=="vless": out["packet_encoding"]="xudp"
     return dict(log=dict(level="warn"),inbounds=[inbound],outbounds=[dict(type="direct",tag="direct")],route=dict(rules=[dict(ip_is_private=True,action="reject")])),out
 
-def client(node,platform,split=True,*,strategy='prefer_ipv4',legacy=False):
+def client(node,platform,split=True,*,strategy='prefer_ipv4',legacy=False,profile='standard'):
+    valid(profile in PROFILES,'未知安卓模板')
     tun=dict(type="tun",tag="vpn",address=["172.19.0.1/30","fdfe:dcba:9876::1/126"],auto_route=True)
     if platform=="desktop":tun["strict_route"]=True
     rules=[{"action":"sniff","timeout":"500ms"},{"port":53,"action":"hijack-dns"},{"protocol":"dns","action":"hijack-dns"},{"ip_is_private":True,"outbound":"direct"}]
@@ -114,7 +144,37 @@ def client(node,platform,split=True,*,strategy='prefer_ipv4',legacy=False):
                 dict(rule_set=["geosite-cn"],outbound="direct"),
                 dict(action="resolve",server="remote",strategy=strategy),
                 dict(rule_set=["geoip-cn"],outbound="direct")]
+    if platform=="android" and split and profile in ("compat","lite"):
+        c.pop("http_clients")
+        route.pop("default_http_client")
+        if profile=="compat":
+            for rs in route["rule_set"]:
+                rs.pop("http_client")
+                rs["download_detour"]="proxy"
+        else:
+            route.pop("rule_set")
+            route["rules"]=[r for r in rules if "rule_set" not in r and r.get("action")!="resolve"]
+            route["rules"].append(dict(domain_suffix=LOCAL_SUFFIX,outbound="direct"))
+            dns["rules"]=[dict(domain_suffix=LOCAL_SUFFIX,server="localdns")]
     return c
+
+def validate_templates(core,profiles=None,server=True):
+    """Check disposable renders using the candidate binary. No real credentials."""
+    import tempfile
+    core=str(Path(core).resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        d=Path(tmp)
+        for kind in TYPES:
+            st=create(kind,"192.0.2.21",51234,"example.org",core)
+            if kind!="vless":certificate(d,st)
+            srv,node=render(st,d)
+            docs=[client(node,"android",profile=mode) for mode in (profiles or PROFILES)]
+            if server:
+                docs.extend([srv,client(node,"android",False),client(node,"desktop"),client(node,"apple")])
+            for doc in docs:
+                f=d/"candidate.json"
+                f.write_text(json.dumps(doc),encoding="utf8")
+                subprocess.run([core,"check","-c",str(f)],cwd=d,timeout=15,check=True)
 
 def remote(url,name):
     u=urlsplit(url)

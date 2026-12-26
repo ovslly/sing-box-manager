@@ -8,6 +8,7 @@ import manager as m
 import profilegen as p
 from test_operations import Maintenance
 from test_menu import Menu
+from test_v3 import VersionTests, RecoveryTests, MatrixTests
 class Release(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"),"Linux PTYs")
     def test_zmodem_roundtrip(self):
@@ -86,6 +87,16 @@ assert termios.tcgetattr(0)==before
             for name in ("manager.py","profilegen.py","diagnose.py","operations.py","maintenance.sh","bbr.sh","sbm.service"):
                 (src/name).write_text("fixture")
             (src/"install.sh").write_text('read -r reply\nprintf "%s|%s|%s" "$0" "$*" "$reply" > "$RESULT"\nexit "$RC"\n')
+            # First verify the published inventory, then substitute test-package hashes.
+            import hashlib,re
+            raw=script.read_text(encoding="utf8")
+            hashes=re.findall(r"^([a-f0-9]{64})  ([a-z0-9.]+)$",raw,re.M)
+            self.assertEqual(len(hashes),8)
+            for digest,name in hashes:
+                self.assertEqual(hashlib.sha256((base/name).read_bytes()).hexdigest(),digest)
+                raw=raw.replace(digest,hashlib.sha256((src/name).read_bytes()).hexdigest())
+            script=root/"bootstrap.sh"
+            script.write_text(raw,encoding="utf8")
             with tarfile.open(root/"pkg.tar.gz","w:gz") as t:
                 t.add(src,arcname="sing-box-manager-main")
             for name,body in {
@@ -111,6 +122,14 @@ assert termios.tcgetattr(0)==before
                 path,option,reply=output.read_text().split("|")
                 self.assertEqual((option,reply),(arg,"menu"))
                 self.assertFalse(Path(path).parent.parent.exists())
+
+            output.unlink(missing_ok=True)
+            (src/"manager.py").write_text("tampered")
+            with tarfile.open(root/"pkg.tar.gz","w:gz") as t:
+                t.add(src,arcname="sing-box-manager-main")
+            result=subprocess.run(["bash",script],env=dict(env,RC="0"),input="menu\n",text=True,timeout=10)
+            self.assertNotEqual(result.returncode,0)
+            self.assertFalse(output.exists())
 
     def test_sb_entry(self):
         base=Path(__file__).resolve().parent
@@ -148,6 +167,7 @@ assert termios.tcgetattr(0)==before
             st=p.create("vless","192.0.2.10",443,"example.org",exe)
             st["url"]="https://example.org/test.json"
             m.generate(d,st,exe)
+            st=json.loads((d/"state.json").read_bytes())
             out=d/"export"
             cfg=json.loads((out/"android.json").read_text())
             cfg=p.client(cfg["outbounds"][0],"android",legacy=True)

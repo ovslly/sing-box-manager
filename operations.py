@@ -80,13 +80,15 @@ def record():
     contents={name:checksum(APP/name) for name in (*CODE,CORE)}
     with tempfile.NamedTemporaryFile("w",dir=APP,delete=False) as f:
         json.dump(contents,f)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(f.name,APP/MANIFEST)
 
-def snapshot():
+def snapshot(auto=False):
     BACK.mkdir(mode=0o700,parents=True,exist_ok=True)
     require(not BACK.is_symlink(),"备份目录异常")
     BACK.chmod(0o700)
-    fd,name=tempfile.mkstemp(prefix=time.strftime("sbm-%Y%m%d-%H%M%S-"),suffix=".tar.gz",dir=BACK)
+    fd,name=tempfile.mkstemp(prefix=time.strftime(("auto-" if auto else "sbm-")+"%Y%m%d-%H%M%S-"),suffix=".tar.gz",dir=BACK)
     os.close(fd)
     try:
         run("tar","-C","/","-czf",name,*[str(p).lstrip("/") for p in (BASE,APP,UNIT,CMD)])
@@ -97,24 +99,103 @@ def snapshot():
     print("已备份，含历史凭据，仅限 root 读取",name,flush=True)
     return Path(name)
 
-def verify(core):
+def prune():
+    """Only prune snapshots created for automatic upgrades. Never manual backups."""
+    files=[f for f in BACK.glob("auto-*.tar.gz") if regular(f) and
+           re.fullmatch(r"auto-[0-9]{8}-[0-9]{6}-[a-z0-9_]{8}\.tar\.gz",f.name)]
+    for f in sorted(files,key=lambda f:f.stat().st_mtime_ns,reverse=True)[5:]:
+        f.unlink()
+    # Only retire previous, explicitly marked rollback sets, not arbitrary directories.
+    prev=BACK/"previous-program"
+    keep=prev.read_text().strip() if regular(prev) else ""
+    for d in BACK.glob("program-*"):
+        if d.is_symlink() or not d.is_dir() or d.name==keep or not regular(d/".managed"):continue
+        if (d/".managed").read_bytes()!=b"SBM-0.3":continue
+        for name in (*CODE,CORE,".managed"):
+            if regular(d/name):(d/name).unlink()
+        if not any(d.iterdir()):d.rmdir()
+
+def sync_dir(d):
+    if os.name!="posix":return
+    fd=os.open(d,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+
+def begin_upgrade(save,active):
+    journal=BACK/".pending"
+    require(not journal.exists(),"存在未完成的升级")
+    old=BACK/"previous-program"
+    previous=old.read_text().strip() if regular(old) else ""
+    hashes={name:checksum(save/name) for name in (*CODE,CORE)}
+    for name in hashes:
+        with (save/name).open("r+b") as f:os.fsync(f.fileno())
+    sync_dir(save)
+    with tempfile.NamedTemporaryFile("w",dir=BACK,delete=False) as f:
+        json.dump(dict(folder=save.name,active=active,hashes=hashes,previous=previous),f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name,journal)
+    sync_dir(BACK)
+
+def recover():
+    journal=BACK/".pending"
+    if not journal.exists():return False
+    require(regular(journal) and not BACK.is_symlink(),"恢复记录异常")
+    j=json.loads(journal.read_bytes())
+    require(re.fullmatch(r"program-[a-zA-Z0-9_-]+",j["folder"]),"回退目录异常")
+    save=BACK/j["folder"]
+    require(save.is_dir() and not save.is_symlink() and APP.is_dir() and not APP.is_symlink(),"回退目录无效")
+    for name in (*CODE,CORE):
+        require(regular(save/name) and checksum(save/name)==j["hashes"].get(name),"原程序备份校验失败，请从完整归档恢复")
+    for name in (*CODE,CORE):copy_atomic(save/name,APP/name)
+    record()
+    sync_dir(APP)
+    if j["active"]:restart()
+    prev=BACK/"previous-program"
+    if j["previous"]:
+        with tempfile.NamedTemporaryFile("w",dir=BACK,delete=False) as f:f.write(j["previous"]+"\n")
+        os.replace(f.name,prev)
+    else:prev.unlink(missing_ok=True)
+    journal.unlink()
+    sync_dir(BACK)
+    print("已恢复未完成升级前的程序，节点和凭据未变。",file=sys.stderr)
+    return True
+
+def listener_ready():
+    cfg=json.loads((BASE/"current/service/server.json").read_bytes())
+    inbound=cfg["inbounds"][0]
+    flag="-lunp" if inbound["type"] in ("hysteria2","tuic") else "-ltnp"
+    pid=subprocess.check_output(["systemctl","show","-p","MainPID","--value","sbm.service"],
+                                text=True,timeout=10).strip()
+    require(pid.isdigit() and int(pid)>0,"无法确认服务进程")
+    result=subprocess.check_output(["ss","-H",flag,"sport","=",str(inbound["listen_port"])],
+                                   text=True,timeout=10)
+    require("pid="+pid+"," in result,"服务进程没有监听配置端口")
+
+def verify(core,program=None):
     run(core,"version",timeout=15)
     current=BASE/"current"
     if current.is_symlink() or current.exists():
         require(current.is_symlink() and current.resolve().parent==BASE/"versions","节点目录异常")
         for path in [current/"service/server.json",*sorted((current/"export").glob("*.json"))]:
             run(core,"check","-c",path,timeout=25)
+    program=program or APP
+    doctor=program/"diagnose.py"
+    if regular(doctor) and b"def preflight(" in doctor.read_bytes():
+        run("/usr/bin/python3","-EsB",doctor,"--core",core,"--preflight",current/"state.json")
 
 def restart():
     run("systemctl","restart","sbm.service",timeout=40)
     time.sleep(3)
-    run("systemctl","is-active","--quiet","sbm.service")
+    run("systemctl","is-active","--quiet","sbm.service",timeout=12)
+    listener_ready()
 
 def copy_atomic(source,target):
     with tempfile.TemporaryDirectory(dir=target.parent) as d:
         temp=Path(d)/"next"
         shutil.copyfile(source,temp)
         temp.chmod(0o755 if target.name==CORE else 0o644)
+        with temp.open("r+b") as f:os.fsync(f.fileno())
         os.replace(temp,target)
 
 def upgrade(source,with_core=False,only_core=False):
@@ -134,29 +215,33 @@ def upgrade(source,with_core=False,only_core=False):
         if not changed:
             print("已经是相同版本，保留上次回退点。")
             return
-        verify(stage/CORE if CORE in files else APP/CORE)
+        verify(stage/CORE if CORE in files else APP/CORE,APP if only_core else stage)
         active=CORE in changed and subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
-        snapshot()
+        snapshot(auto=True)
         save=Path(tempfile.mkdtemp(dir=BACK,prefix="program-"))
         for name in (*CODE,CORE):
             # Keep the new maintenance entry points when reverting to a legacy menu.
             old=APP/name if regular(APP/name) else stage/name
             copy_atomic(old,save/name)
+        (save/".managed").write_bytes(b"SBM-0.3")
         previous=BACK/"previous-program"
         marker=BACK/(".previous-"+save.name)
         marker.write_text(save.name+"\n",encoding="ascii")
+        begin_upgrade(save,active)
         try:
             for name in changed:copy_atomic(stage/name,APP/name)
             record()
             if active:restart()
+            sync_dir(APP)
             os.replace(marker,previous)
+            (BACK/".pending").unlink()
         except BaseException:
             marker.unlink(missing_ok=True)
-            for name in changed:copy_atomic(save/name,APP/name)
-            record()
-            if active:restart()
-            print("未完成升级，已恢复原程序。",file=sys.stderr)
+            recover()
             raise
+        sync_dir(BACK)
+        try:prune()
+        except OSError as exc:print("历史备份清理未完成",exc,file=sys.stderr)
         print("更新完成。节点、端口和凭据未变。", "核心已重启。" if active else "未重启服务。")
 
 def revert():
@@ -228,6 +313,10 @@ def main(args):
     with (BASE/".lock").open("a") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ValueError("请先退出另一个 SBM 菜单") from None
+        if args!=["record"] and recover():
+            print("请重新执行原操作。")
+            if args==["migrate"]:raise ValueError("已恢复原程序，请重新更新")
+            return
         if args==["record"]:record()
         elif args==["migrate"]:upgrade(SOURCE)
         elif args==["backup"]:snapshot()

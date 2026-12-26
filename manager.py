@@ -22,7 +22,21 @@ def dump(f,data):
 def check(f):
     run(BIN,"check","-c",f,timeout=25)
 
+_cache={}
+def cached(key,fn):
+    now=time.monotonic()
+    if key not in _cache or now>=_cache[key][0]:
+        value=fn()
+        _cache[key]=(now+(90 if value else 10),value)
+    return _cache[key][1]
+
+def cached_ip():
+    return cached("ip",detect_ip)
+
 def android_strategy():
+    return cached(("v6",os.getenv("SB_V6")),_strategy)
+
+def _strategy():
     """Probe actual IPv6 HTTPS egress, independently of the listener."""
     forced=os.environ.get("SB_V6","")
     p.valid(forced in ("","0","1"),"SB_V6 只支持 0 或 1")
@@ -42,12 +56,15 @@ def generate(d,st,core=BIN):
     out=d/"export"
     srv.mkdir(exist_ok=True)
     out.mkdir()
+    st=p.migrate_state(st)
+    st["template_version"]=p.TEMPLATE
+    st.setdefault("listen",listen_address())
     dump(d/"state.json",st)
     server,node=p.render(st,srv)
     dump(srv/"server.json",server)
     run(core,"check","-c",srv/"server.json",timeout=25)
     for platform in ("android","desktop","apple"):
-        cfg=p.client(node,platform,st.get("split",True),strategy=android_strategy() if platform=="android" else "prefer_ipv4")
+        cfg=p.client(node,platform,st["split"],profile=st["profile"],strategy=android_strategy() if platform=="android" else "prefer_ipv4")
         if platform=="android":print("安卓地址策略",cfg["dns"]["strategy"])
         dump(out/(platform+".json"),cfg)
         run(core,"check","-c",out/(platform+".json"),timeout=25)
@@ -70,9 +87,57 @@ def write_scan(path,out,st,android):
             codes[title]=[(out/name).read_text(encoding="utf8").strip()]
     path.write_text(p.qrhtml(codes),encoding="utf8")
 
-def refresh_android():
-    """Run under the manager lock. Keep custom rules and credentials intact."""
+def recover_refresh(d):
+    # Keep rollback copies until every file, including state, is published.
+    pending=d/".refresh-pending"
+    if not pending.exists():return
+    for name in ("android.json","scan.html","state.json"):
+        target=d/name if name=="state.json" else d/"export"/name
+        with tempfile.TemporaryDirectory(dir=d) as td:
+            tmp=Path(td)/name
+            shutil.copyfile(pending/name,tmp)
+            os.replace(tmp,target)
+    with tempfile.TemporaryDirectory(dir=d) as td:pending.rename(Path(td)/"restored")
+    print("已恢复上次中断前的安卓配置。")
+
+def publish_android(d,cfg,st):
+    out=d/"export"
+    pending=d/".refresh-pending"
+    with tempfile.TemporaryDirectory(dir=d) as td:
+        tmp=Path(td)
+        old=tmp/"old"
+        old.mkdir()
+        dump(tmp/"android.json",cfg)
+        check(tmp/"android.json")
+        write_scan(tmp/"scan.html",out,st,cfg)
+        dump(tmp/"state.json",st)
+        targets=[out/"scan.html",out/"android.json",d/"state.json"]
+        for target in targets:
+            shutil.copyfile(target,old/target.name)
+            shutil.copyfile(target,tmp/(target.name+".previous"))
+            os.replace(tmp/(target.name+".previous"),d/(target.name+".previous"))
+        old.rename(pending)
+        try:
+            for target in targets:os.replace(tmp/target.name,target)
+            pending.rename(old)
+        except BaseException:
+            recover_refresh(d)
+            raise
+
+def select_profile():
     st=state()
+    print("回车保留",p.PROFILES[st["profile"]],"| 0 返回")
+    for i,label in enumerate(p.PROFILES.values(),1):print(f"{i}. {label}")
+    print("轻量版不下载规则，仅内置 .cn 和常见国内域名。全局模式下仅保存模板选择。")
+    key=input("选择安卓模板 > ").strip()
+    if key=="0":return
+    p.valid(key in ("","1","2","3","4"),"无效选项")
+    refresh_android(list(p.PROFILES)[int(key)-1] if key else None)
+
+def refresh_android(profile=None):
+    """Run under the manager lock. Keep custom rules and credentials intact."""
+    st=p.migrate_state(state())
+    choice=profile or st["profile"]
     out=CURRENT/"export"
     cfg=json.loads((out/"android.json").read_text(encoding="utf8"))
     route=cfg.get("route")
@@ -82,35 +147,25 @@ def refresh_android():
     p.valid(len(nodes)==1,"节点不匹配，未刷新")
     split=st.get("split",True)
     strategy=android_strategy()
-    updated=p.client(nodes[0],"android",split,strategy=strategy)
+    updated=p.client(nodes[0],"android",split,strategy=strategy,profile=choice)
     # Match shipped routing blocks before replacing them. Preserve unrelated fields.
     old=p.client(nodes[0],"android",split,legacy=True)
-    known=[old]+[p.client(nodes[0],"android",split,strategy=s) for s in ("ipv4_only","prefer_ipv4")]
+    known=[old]+[p.client(nodes[0],"android",split,strategy=s,profile=mode)
+                 for mode in p.PROFILES for s in ("ipv4_only","prefer_ipv4")]
     route["auto_detect_interface"]=True
-    p.valid(any(route==c["route"] and cfg.get("dns")==c["dns"] for c in known),
+    p.valid(any(route==c["route"] and cfg.get("dns")==c["dns"] and cfg.get("http_clients")==c.get("http_clients") for c in known),
             "检测到自定义路由或 DNS，已保留原文件，请先对照自定义设置")
+    st.update(profile=choice,template_version=p.TEMPLATE)
+    if "http_clients" in updated:cfg["http_clients"]=updated["http_clients"]
+    else:cfg.pop("http_clients",None)
     cfg["dns"]=updated["dns"]
     cfg["route"]=updated["route"]
     for inbound in cfg["inbounds"]:
         if inbound.get("type")=="tun":inbound.pop("strict_route",None)
-    if cfg!=json.loads((out/"android.json").read_bytes()):
-        with tempfile.TemporaryDirectory(dir=out) as td:
-            tmp=Path(td)
-            dump(tmp/"android.json",cfg)
-            check(tmp/"android.json")
-            write_scan(tmp/"scan.html",out,st,cfg)
-            for name in ("android.json","scan.html"):
-                shutil.copyfile(out/name,tmp/(name+".previous"))
-                os.replace(tmp/(name+".previous"),CURRENT/(name+".previous"))
-            # Publish JSON last so a retry also repairs an interrupted refresh.
-            os.replace(tmp/"scan.html",out/"scan.html")
-            try:
-                os.replace(tmp/"android.json",out/"android.json")
-            except BaseException:
-                os.replace(CURRENT/"scan.html.previous",out/"scan.html")
-                raise
-    else:
-        check(out/"android.json")
+    if cfg!=json.loads((out/"android.json").read_bytes()) or st!=json.loads((CURRENT/"state.json").read_bytes()):
+        publish_android(CURRENT,cfg,st)
+    else:check(out/"android.json")
+    print("模板",p.PROFILES[choice])
     print("安卓配置已校验，地址策略",strategy,"。保留节点，未重启服务。")
     print(f"请重新导入并选中新配置。运行 sudo {CLI} qr 扫码，或 sudo {CLI} qr-file 导出新静态码。")
     if st.get("url"):
@@ -140,6 +195,9 @@ def enable(d):
         run("systemctl","restart","sbm.service",timeout=35)
         time.sleep(2)
         run("systemctl","is-active","--quiet","sbm.service")
+        if (d/"service/server.json").exists():
+            import operations
+            operations.listener_ready()
         run("systemctl","enable","sbm.service")
     except BaseException:
         subprocess.run(["systemctl","stop","sbm.service"])
@@ -180,7 +238,7 @@ def show_links():
 
 def state():
     p.valid(CURRENT.is_symlink(),"还没有安装节点")
-    return json.loads((CURRENT/"state.json").read_text(encoding="utf8"))
+    return p.migrate_state(json.loads((CURRENT/"state.json").read_text(encoding="utf8")))
 
 def askport(default):
     port=int(input(f"监听端口 [{default}] > ") or default)
@@ -199,15 +257,16 @@ LABELS={"vless":"VLESS + REALITY","hysteria2":"Hysteria2","tuic":"TUIC","anytls"
 TARGETS=("www.microsoft.com","www.apple.com","www.cloudflare.com")
 
 def lookup_ip(url):
-    return subprocess.check_output(["curl","-q","-4","-fsS","--noproxy","*",
+    return subprocess.check_output(["curl","-q","-6" if "ipv6." in url else "-4","-fsS","--noproxy","*",
         "--max-time","4","--max-filesize","128",url],text=True,timeout=6,
         stderr=subprocess.DEVNULL).strip()
 
 def detect_ip():
     import ipaddress
-    for url in ("https://api.ipify.org","https://ipv4.icanhazip.com"):
+    for url in ("https://api.ipify.org","https://ipv4.icanhazip.com","https://ipv6.icanhazip.com"):
         try:
             ip=ipaddress.ip_address(lookup_ip(url))
+            if ip.version==6 and not v6_available():continue
             if ip.is_global and not ip.is_multicast and not ip.is_reserved:
                 return str(ip)
         except (ValueError,OSError,subprocess.SubprocessError):
@@ -222,11 +281,25 @@ def address():
         except ValueError:
             print("请填服务器地址，不要带 https:// 或端口。")
 
+def v6_available():
+    try:
+        flag=Path("/proc/sys/net/ipv6/conf/all/disable_ipv6")
+        if flag.is_file() and flag.read_text().strip()=="1":return False
+        with socket.socket(socket.AF_INET6,socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
+            s.bind(("::",0))
+        return True
+    except OSError:return False
+
+def listen_address():
+    return "::" if v6_available() else "0.0.0.0"
+
 def probe_port(kind,port):
     typ=socket.SOCK_DGRAM if kind in ("tuic","hysteria2") else socket.SOCK_STREAM
-    with socket.socket(socket.AF_INET6,typ) as s:
-        s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
-        s.bind(("::",port))
+    addr=listen_address()
+    with socket.socket(socket.AF_INET6 if addr=="::" else socket.AF_INET,typ) as s:
+        if addr=="::":s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
+        s.bind((addr,port))
 
 def random_port(kind):
     for _ in range(128):
@@ -240,7 +313,7 @@ def random_port(kind):
 
 def defaults(kind):
     print("正在检测公网出口地址…")
-    addr=detect_ip()
+    addr=cached_ip()
     if not addr:
         print("未能识别出口。可从云控制台复制公网 IP，无需购买域名。")
         addr=address()
@@ -287,6 +360,8 @@ def setup(kind=None,change=None,manual=False):
             if st["url"]:p.remote(st["url"],"SBM")
         elif change=="cert":p.valid(kind!="vless","REALITY 不需要自有证书")
         else:raise ValueError("未知操作")
+    st["listen"]=listen_address()
+    p.valid(st["listen"]=="::" or ":" not in st["addr"],"系统未启用 IPv6，无法使用该 IPv6 地址")
     udp=kind in ("tuic","hysteria2")
     if st["port"]!=previous.get("port") or udp!=(previous.get("kind") in ("tuic","hysteria2")):
         try:probe_port(kind,st["port"])
@@ -344,10 +419,16 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.2.1","1;36"))
+    print(paint(f"\n sing-box 管理脚本    v{p.VERSION}","1;36"))
+    if BIN.is_file():
+        try:
+            version=subprocess.check_output([str(BIN),"version"],text=True,timeout=5).splitlines()[0]
+            print(" 内核",version)
+        except (OSError,subprocess.SubprocessError,IndexError):print(" 内核版本读取失败")
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
+        print(" 安卓",p.PROFILES[st["profile"]],"模板",st["template_version"],"状态格式",st["schema_version"],"监听",st.get("listen","::"))
         print(" 状态",paint("运行中","32") if active else paint("未运行","31"),
               LABELS[st["kind"]],st["port"],"国内直连" if st["split"] else "全局")
     else:
@@ -357,7 +438,7 @@ def menu():
         ("节点管理",[(5,"查看节点链接与配置文件"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
         ("远程配置",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
         ("服务与诊断",[(13,"检测 VPS 的 UDP 连通性"),(14,"服务状态与日志"),(15,"回滚上一个节点"),(16,"BBR + FQ 管理"),(17,"停用服务"),(18,"启动服务"),(19,"校验本地配置")]),
-        ("官方安卓 sing-box 与自定义安装",[(20,"安卓直接扫码（自动适配窗口，A + 回车更多）"),(21,"自定义安装 · 地址、端口、证书"),(22,"刷新安卓配置（保留节点，不重启）"),(23,"FinalShell 直传安卓 JSON 到电脑")]),
+        ("官方安卓 sing-box 与自定义安装",[(20,"安卓直接扫码（自动适配窗口，A + 回车更多）"),(21,"自定义安装 · 地址、端口、证书"),(22,"选择 / 刷新安卓模板（保留节点，不重启）"),(23,"FinalShell 直传安卓 JSON 到电脑")]),
         ("版本与维护",[(24,"备份程序和配置"),(25,"从 GitHub 更新管理脚本"),(26,"升级官方核心（版本与 SHA256）"),(27,"回退上次程序或核心升级"),(28,"卸载 SBM（保留配置和备份）"),(0,"退出")])]
     for title,items in groups:
         section(title)
@@ -436,6 +517,24 @@ def checked_payload(diagnostic):
             print("仅供排查：TEST 不下载分流规则，国内公网流量也会走节点。测完请切回原配置。")
     return name,cfg
 
+def track_export(path,fd):
+    info=os.fstat(fd)
+    dump(ROOT/".temp-export",dict(path=str(path),dev=info.st_dev,ino=info.st_ino))
+
+def clean_export():
+    ticket=ROOT/".temp-export"
+    if not ticket.exists():return
+    info=json.loads(ticket.read_bytes())
+    path=Path(info["path"])
+    p.valid(re.fullmatch(r"/tmp/sbm-(?:sfa-[a-z0-9_-]+\.json|android-[a-z0-9_-]+\.svg)",str(path)),
+            "临时导出路径异常，停止清理")
+    try:
+        stat=path.lstat()
+        if (stat.st_dev,stat.st_ino)==(info["dev"],info["ino"]) and not path.is_symlink():
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:pass
+    ticket.unlink(missing_ok=True)
+
 def qr_file(diagnostic=False):
     name,cfg=checked_payload(diagnostic)
     value=static_frame(name,cfg)
@@ -449,6 +548,7 @@ def qr_file(diagnostic=False):
     fd,filename=tempfile.mkstemp(prefix="sbm-android-",suffix=".svg",dir="/tmp")
     try:
         with os.fdopen(fd,"w",encoding="ascii") as out:
+            if sys.stdin.isatty() and sys.stdout.isatty():track_export(filename,fd)
             out.write(svg)
             out.flush()
             if "SUDO_UID" in os.environ:
@@ -458,7 +558,14 @@ def qr_file(diagnostic=False):
         raise
     print("完整配置静态码（含密钥，请勿分享）")
     print(filename)
-    print("用 SFTP 下载到电脑，浏览器打开并缩放至完整显示。扫码后删除两端副本。")
+    print("用 SFTP 下载到电脑，浏览器打开并缩放至完整显示。扫码后删除电脑副本。")
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        import select
+        print("下载后按回车删除服务器副本，最多等待 10 分钟。",flush=True)
+        try:
+            if select.select([sys.stdin],[],[],600)[0]:sys.stdin.readline()
+        finally:clean_export()
+    else:print("非交互导出，请自行删除服务器文件。")
 
 def terminal_frames(name,cfg,cols,rows):
     for chunk in (400,300,220,160,110,84,66,42,24,16,8):
@@ -690,6 +797,7 @@ def manual_file(src,st):
     path=Path(name)
     try:
         with os.fdopen(fd,"wb") as fp:
+            track_export(path,fd)
             fp.write(src.read_bytes())
             fp.flush()
             os.fchown(fp.fileno(),owner,-1)
@@ -699,7 +807,7 @@ def manual_file(src,st):
         print("文件含凭据。下载完成按回车删除临时副本，最长等待 10 分钟。",flush=True)
         if select.select([sys.stdin],[],[],600)[0]:sys.stdin.readline()
     finally:
-        path.unlink(missing_ok=True)
+        clean_export()
     print("临时副本已清理。手机用官方客户端从文件导入，导入后删除电脑副本。")
 
 MAINTENANCE={"24":"backup","25":"update","26":"core","27":"revert","28":"uninstall"}
@@ -734,7 +842,7 @@ def dispatch(key):
         for f in (CURRENT/"export").glob("*.json"):check(f)
         print("内核检查通过")
     elif key=="20":auto_qr()
-    elif key=="22":refresh_android()
+    elif key=="22":select_profile() if sys.stdin.isatty() else refresh_android()
     elif key=="23":desktop_file()
     elif key in MAINTENANCE:maintenance(MAINTENANCE[key])
     else:p.valid(key=="0","无效菜单项")
@@ -748,7 +856,7 @@ def main():
         print(f"sudo {CLI} qr-file          另存静态码为 SVG 文件")
         print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
         print(f"sudo {CLI} qr4 | qr4-file   安卓 IPv4 测试，保留当前分流")
-        print(f"sudo {CLI} refresh-android  刷新安卓配置，保留原节点")
+        print(f"sudo {CLI} refresh-android [standard|compat|preview|lite]  刷新安卓配置，保留原节点")
         print(f"sudo {CLI} file | sz        FinalShell 直传安卓 JSON")
         print(f"sudo {CLI} scp              手动下载指引（SFTP / SCP）")
         print(f"sudo {CLI} backup | update | core | revert | uninstall")
@@ -760,7 +868,18 @@ def main():
     HISTORY.mkdir(parents=True,exist_ok=True)
     lock=(ROOT/".lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    import operations,signal
+    if operations.recover():
+        print("请重新运行管理命令。")
+        return
+    def disconnect(sig,frame):raise SystemExit(128+sig)
+    for sig in (signal.SIGHUP,signal.SIGTERM):signal.signal(sig,disconnect)
+    clean_export()
+    if CURRENT.is_symlink():recover_refresh(CURRENT)
     if sys.argv[1:]:
+        if len(sys.argv)==3 and sys.argv[1]=="refresh-android":
+            refresh_android(sys.argv[2])
+            return
         if sys.argv[1] in MAINTENANCE.values():
             maintenance(*sys.argv[1:])
             return

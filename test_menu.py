@@ -8,6 +8,7 @@ import manager as m
 import profilegen as p
 
 class Menu(unittest.TestCase):
+    def setUp(self):m._cache.clear()
     def test_private_not_selected(self):
         with patch.object(m,"lookup_ip",side_effect=["10.1.0.7","8.8.8.8"]):
             self.assertEqual(m.detect_ip(),"8.8.8.8")
@@ -39,6 +40,7 @@ class Menu(unittest.TestCase):
     def test_strategy(self):
         with patch.object(m.subprocess,"check_output",return_value="2001:4860:4860::8888"):
             self.assertEqual(m.android_strategy(),"prefer_ipv4")
+        m._cache.clear()  # simulate expiry before probing a different network
         with patch.object(m.subprocess,"check_output",side_effect=OSError):
             self.assertEqual(m.android_strategy(),"ipv4_only")
         with patch.dict(os.environ,SB_V6="0"):
@@ -142,7 +144,7 @@ class Menu(unittest.TestCase):
                 self.assertTrue(src.exists())
 
     def test_refresh_menu(self):
-        with patch.object(m,"refresh_android") as refresh:
+        with patch.object(sys.stdin,"isatty",return_value=False),patch.object(m,"refresh_android") as refresh:
             m.dispatch("22")
             refresh.assert_called_once()
 
