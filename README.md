@@ -1,6 +1,22 @@
-# sing-box-manager 0.1.6 · Ubuntu 个人测试版
+# sing-box-manager 0.1.7 · Ubuntu 个人测试版
 
 使用官方 sing-box 1.14.11，优先支持官方 Android 客户端（SFA）。一次只启用一个协议和一个账户。VLESS + REALITY、Hysteria2、TUIC、AnyTLS 分开安装。选择新协议会更换凭据。已有节点升级请使用下面的刷新命令，保留当前节点。
+
+## 安卓偶发离线，保留原配置做对照
+
+当前能用时无需切换。已安装 0.1.6 的用户可运行以下命令，只更新管理程序并保留正式导出。退出旧菜单后执行，更新完输入 0 退出菜单。
+
+```bash
+d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh" --update-menu
+```
+
+再次出现离线提示时，先记录时间并导出故障日志。保持同一 Wi-Fi、同一节点和同一应用，按以下顺序测试。
+
+1. 用原配置重连一次。若已恢复，无法据此判定 IPv6 有问题。
+2. 若仍失败，运行 `sudo sb qr4`，用官方安卓客户端扫码，另存并选中 `SBM-IPv4-协议名`，重试同一页面。终端扫码不方便时可用 `sudo sb qr4-file` 导出私密 SVG，扫码后删除副本。
+3. 切回原配置复测。只有原配置反复失败、IPv4 配置反复成功，才优先排查 IPv6 路径。两份都失败时，在同一网络用其他客户端对照，并保留各次日志。
+
+IPv4 码从当前 `android.json` 副本生成，设置 [DNS 策略](https://sing-box.sagernet.org/zh-Hans/docs/configuration/dns/) 为 `ipv4_only`，仅保留 [TUN](https://sing-box.sagernet.org/zh-Hans/docs/configuration/inbound/tun/) 的 IPv4 地址。保留原有分流模式、规则集、DNS 服务器、UDP、节点和凭据。扫码前会用已安装的核心校验。原文件和服务端保持不变。此模式可能影响仅支持 IPv6 的目标，不改变 VPS 出口配置，也不保证能解决应用离线。
 
 ## 已安装 SBM，更新安卓配置
 
@@ -23,6 +39,8 @@ root 输入 `sb`，普通用户输入 `sudo sb`。旧命令 `sbm` 保留。若�
 | `sb help` | — | 查看命令 |
 | `sudo sb qr` | 20 → 1 | 扫码导入当前安卓完整配置 |
 | `sudo sb qr-file` | 20 → 4 | 导出一张本地 SVG，供电脑浏览器打开 |
+| `sudo sb qr4` | 20 → 7 | 安卓 IPv4 测试码，保留当前分流 |
+| `sudo sb qr4-file` | 20 → 8 | 导出 IPv4 测试静态码 |
 | `sudo sb qr-test` | 20 → 5 | 临时全局测试码，不下载远程规则 |
 | `sudo sb qr-test-file` | 20 → 6 | 临时全局测试静态码 |
 | `sudo sb refresh-android` | 22 | 更新当前安卓导出，复用原节点 |

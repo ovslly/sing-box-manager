@@ -302,7 +302,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.6","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.1.7","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -356,6 +356,26 @@ def android_payload(diagnostic=False):
         return "SBM-"+st["kind"],cfg
     nodes=[o for o in cfg.get("outbounds",[]) if o.get("tag")=="proxy" and o.get("type")==st["kind"]]
     p.valid(len(nodes)==1,"无法识别当前节点，未导出测试码")
+    if diagnostic=="ipv4":
+        # Work on the freshly parsed export. Keep custom rules, DNS servers and credentials.
+        import ipaddress
+        route=cfg.get("route")
+        dns=cfg.get("dns")
+        p.valid(isinstance(route,dict) and route.get("auto_detect_interface") is True,
+                "请先通过菜单 22 刷新安卓出口保护，再生成 IPv4 码")
+        p.valid(isinstance(dns,dict),"当前安卓配置缺少 DNS，未生成 IPv4 码")
+        tunnels=[i for i in cfg.get("inbounds",[]) if i.get("type")=="tun"]
+        p.valid(len(tunnels)==1,"需要单个安卓 TUN 入站")
+        addresses=tunnels[0].get("address",[])
+        if isinstance(addresses,str):
+            addresses=[addresses]
+        p.valid(isinstance(addresses,list) and all(isinstance(a,str) for a in addresses),"TUN 地址格式错误")
+        ipv4=[a for a in addresses if ipaddress.ip_interface(a).version==4]
+        p.valid(ipv4,"TUN 缺少 IPv4 地址，未生成测试码")
+        tunnels[0]["address"]=ipv4
+        dns["strategy"]="ipv4_only"
+        return "SBM-IPv4-"+st["kind"],cfg
+    p.valid(diagnostic is True,"未知测试类型")
     test=p.client(nodes[0],"android",split=False)
     return "SBM-TEST-"+st["kind"],test
 
@@ -366,7 +386,10 @@ def checked_payload(diagnostic):
             path=Path(td)/"test.json"
             dump(path,cfg)
             check(path)
-        print("仅供排查：TEST 不下载分流规则，国内公网流量也会走节点。测完请切回原配置。")
+        if diagnostic=="ipv4":
+            print("IPv4 测试保留当前节点和分流。扫码后另存，测完切回原配置。")
+        else:
+            print("仅供排查：TEST 不下载分流规则，国内公网流量也会走节点。测完请切回原配置。")
     return name,cfg
 
 def qr_file(diagnostic=False):
@@ -429,7 +452,8 @@ def android_qrs(diagnostic=False):
                 lines=[""]*pad+lines+[""]*(height-pad-len(lines))
                 cache[i]="\n".join(left+"\033[30;107;38;2;0;0;0;48;2;255;255;255m"+line.center(width)+"\033[0m" for line in lines)
             kind="数据" if i<needed else "补帧"
-            if diagnostic:kind="TEST 全局 "+kind
+            if diagnostic=="ipv4":kind="IPv4 "+kind
+            elif diagnostic:kind="TEST 全局 "+kind
             print(f"\033[H{kind} {i+1}/{len(values)}  回车退出\033[K\n"+cache[i],end="",flush=True)
             if select.select([sys.stdin],[],[],0.85)[0]:
                 sys.stdin.readline()
@@ -446,6 +470,8 @@ def qr_menu():
     print("4. 导出安卓静态二维码（用电脑浏览器打开）")
     print("5. 安卓 TEST 扫码（无远程规则，国内公网也走节点）")
     print("6. 导出 TEST 静态码（仅用于排查）")
+    print("7. 安卓 IPv4 测试扫码（保留当前分流）")
+    print("8. 导出 IPv4 测试静态码（保留当前分流）")
     choice=input("请选择 [回车选 1，0 返回] > ").strip()
     if choice=="0":return
     if choice in ("","1"):
@@ -453,6 +479,9 @@ def qr_menu():
         return
     if choice=="4":
         qr_file()
+        return
+    if choice in ("7","8"):
+        (android_qrs if choice=="7" else qr_file)("ipv4")
         return
     if choice in ("5","6"):
         (android_qrs if choice=="5" else qr_file)(diagnostic=True)
@@ -502,6 +531,7 @@ def main():
         print(f"sudo {CLI}                  打开菜单")
         print(f"sudo {CLI} qr | qr-file     安卓扫码或导出静态码")
         print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
+        print(f"sudo {CLI} qr4 | qr4-file   安卓 IPv4 测试，保留当前分流")
         print(f"sudo {CLI} refresh-android  刷新安卓配置，保留原节点")
         print(f"sudo {CLI} check            校验当前服务端和客户端配置")
         print(f"sudo {CLI} link             查看节点链接（含凭据）")
@@ -514,7 +544,8 @@ def main():
     if sys.argv[1:]:
         commands={"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
                   "qr":android_qrs,"qr-file":qr_file,"qr-test":lambda:android_qrs(True),
-                  "qr-test-file":lambda:qr_file(True)}
+                  "qr-test-file":lambda:qr_file(True),
+                  "qr4":lambda:android_qrs("ipv4"),"qr4-file":lambda:qr_file("ipv4")}
         p.valid(len(sys.argv)==2 and sys.argv[1] in commands,f"无效命令，请运行 {CLI} help")
         commands[sys.argv[1]]()
         return

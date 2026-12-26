@@ -72,6 +72,57 @@ class Release(unittest.TestCase):
                 else:
                     self.assertEqual(f.read_bytes(),v)
 
+    def test_ipv4_profile(self):
+        from test_sbm import decode
+        exe=os.environ.get("SING_BOX","sing-box")
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            (root/"export").mkdir()
+            src=root/"export/android.json"
+            for kind in p.TYPES:
+                st=p.create(kind,"192.0.2.10",443,"example.org",exe)
+                if kind!="vless":
+                    p.certificate(root,st)
+                node=p.render(st,root)[1]
+                for split in (True,False):
+                    with self.subTest(kind=kind,split=split),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value=st),patch.object(m,"BIN",exe):
+                        original=p.client(node,"android",split)
+                        original["log"]["level"]="warn"
+                        m.dump(src,original)
+                        before=src.read_bytes()
+                        name,cfg=m.checked_payload("ipv4")
+                        self.assertEqual(name,"SBM-IPv4-"+kind)
+                        expected=json.loads(before)
+                        expected["dns"]["strategy"]="ipv4_only"
+                        expected["inbounds"][0]["address"]=["172.19.0.1/30"]
+                        self.assertEqual(cfg,expected)
+                        self.assertEqual(decode(p.frames(name,cfg)),(name,cfg))
+                        if kind=="vless":
+                            self.assertEqual(decode([m.static_frame(name,cfg)]),(name,cfg))
+                        self.assertEqual(src.read_bytes(),before)
+                        self.assertEqual(m.android_payload(),("SBM-"+kind,original))
+
+    def test_ipv4_menu(self):
+        for choice,func in (("7","android_qrs"),("8","qr_file")):
+            with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value=choice),patch.object(m,func) as show:
+                m.dispatch("20")
+                show.assert_called_once_with("ipv4")
+
+    def test_ipv4_rejects_incompatible_export(self):
+        with tempfile.TemporaryDirectory() as t,patch.object(m,"CURRENT",Path(t)),patch.object(m,"state",return_value={"kind":"vless"}):
+            (Path(t)/"export").mkdir()
+            src=Path(t)/"export/android.json"
+            for changed in ("route","dns","address"):
+                cfg=p.client({"type":"vless","tag":"proxy"},"android")
+                if changed=="address":
+                    cfg["inbounds"][0]["address"]=["fdfe:dcba:9876::1/126"]
+                else:
+                    del cfg[changed]
+                m.dump(src,cfg)
+                with self.assertRaises(ValueError):
+                    m.android_payload("ipv4")
+                self.assertEqual(json.loads(src.read_bytes()),cfg)
+
     def test_bundle(self):
         with tempfile.TemporaryDirectory() as t:
             d=Path(t)
