@@ -78,51 +78,128 @@ def generate(d,st,core=BIN):
         link=p.remote(st["url"],"SBM-"+st["kind"])
         (out/"remote.txt").write_text(link,encoding="utf8")
     android=json.loads((out/"android.json").read_text(encoding="utf8"))
+    for name,cfg in variants(node,android["dns"]["strategy"]).items():
+        dump(out/name,cfg)
+        run(core,"check","-c",out/name,timeout=25)
     write_scan(out/"scan.html",out,st,android)
+    p.validate_node(d,st,EXPORTS)
+
+VARIANTS=("android-standard.json","android-lite.json")
+EXPORTS=("android.json","desktop.json","apple.json")+VARIANTS
+
+def variants(node,strategy):
+    return {name:p.client(node,"android",True,profile=mode,strategy=strategy)
+            for name,mode in zip(VARIANTS,("standard","lite"))}
 
 def write_scan(path,out,st,android):
     codes={"Android QRS":p.frames("SBM-"+st["kind"],android)}
     for name,title in (("node.txt","通用节点（非官方安卓扫码）"),("remote.txt","官方远程配置")):
-        if (out/name).is_file():
+        if name=="remote.txt" and st.get("url"):
+            codes[title]=[p.remote(st["url"],"SBM-"+st["kind"])]
+        elif name=="node.txt" and (out/name).is_file():
             codes[title]=[(out/name).read_text(encoding="utf8").strip()]
     path.write_text(p.qrhtml(codes),encoding="utf8")
 
+def target_file(d,name):
+    p.valid(name in (*EXPORTS,"scan.html","state.json","remote.txt"),"未知导出文件")
+    return d/name if name=="state.json" else d/"export"/name
+
 def recover_refresh(d):
-    # Keep rollback copies until every file, including state, is published.
     pending=d/".refresh-pending"
     if not pending.exists():return
-    for name in ("android.json","scan.html","state.json"):
-        target=d/name if name=="state.json" else d/"export"/name
+    manifest=pending/"manifest"
+    names=json.loads(manifest.read_bytes()) if manifest.exists() else ["android.json","scan.html","state.json"]
+    for name in names:
+        target=target_file(d,name)
+        if (pending/(name+".absent")).exists():
+            target.unlink(missing_ok=True)
+            continue
         with tempfile.TemporaryDirectory(dir=d) as td:
             tmp=Path(td)/name
             shutil.copyfile(pending/name,tmp)
             os.replace(tmp,target)
     with tempfile.TemporaryDirectory(dir=d) as td:pending.rename(Path(td)/"restored")
-    print("已恢复上次中断前的安卓配置。")
+    print("已恢复上次中断前的客户端文件。")
 
-def publish_android(d,cfg,st):
+def publish(d,st,docs,*,remote_change=False):
+    """One recoverable change for the affected exports only. State goes last."""
+    import operations
     out=d/"export"
     pending=d/".refresh-pending"
     with tempfile.TemporaryDirectory(dir=d) as td:
         tmp=Path(td)
         old=tmp/"old"
         old.mkdir()
-        dump(tmp/"android.json",cfg)
-        check(tmp/"android.json")
-        write_scan(tmp/"scan.html",out,st,cfg)
+        names=list(docs)
+        for name,doc in docs.items():
+            dump(tmp/name,doc)
+            check_client(tmp/name)
+        if remote_change:
+            names.append("remote.txt")
+            if st.get("url"):
+                (tmp/"remote.txt").write_text(p.remote(st["url"],"SBM-"+st["kind"]),encoding="utf8")
+        android=docs.get("android.json") or json.loads((out/"android.json").read_bytes())
+        write_scan(tmp/"scan.html",out,st,android)
         dump(tmp/"state.json",st)
-        targets=[out/"scan.html",out/"android.json",d/"state.json"]
-        for target in targets:
-            shutil.copyfile(target,old/target.name)
-            shutil.copyfile(target,tmp/(target.name+".previous"))
-            os.replace(tmp/(target.name+".previous"),d/(target.name+".previous"))
+        names.extend(["scan.html","state.json"])
+        for name in names:
+            target=target_file(d,name)
+            if target.exists():
+                shutil.copyfile(target,old/name)
+                shutil.copyfile(target,tmp/(name+".previous"))
+                os.replace(tmp/(name+".previous"),d/(name+".previous"))
+            else:(old/(name+".absent")).touch()
+        dump(old/"manifest",names)
         old.rename(pending)
+        operations.sync_dir(d)
         try:
-            for target in targets:os.replace(tmp/target.name,target)
+            for name in names:
+                target=target_file(d,name)
+                if (tmp/name).exists():os.replace(tmp/name,target)
+                else:target.unlink(missing_ok=True)
+            operations.sync_dir(out)
+            operations.sync_dir(d)
             pending.rename(old)
         except BaseException:
             recover_refresh(d)
             raise
+
+def check_client(path):
+    cfg=json.loads(path.read_bytes())
+    if any("download_detour" in r for r in cfg.get("route",{}).get("rule_set",[])):
+        # A future VPS core may have removed the legacy mobile-only field.
+        version=subprocess.check_output([BIN,"version"],text=True,timeout=10).splitlines()[0]
+        match=re.search(r"version (\d+)\.(\d+)",version)
+        if match and tuple(map(int,match.groups()))>=(1,16):
+            print(path.name,"兼容 1.13 模板，当前 VPS 核心已不适用，仅核对节点。")
+            return
+    check(path)
+
+def validate_export(name="android.json"):
+    st=state()
+    p.validate_node(CURRENT,st,(name,))
+    check_client(CURRENT/"export"/name)
+    return st
+
+def set_remote(url):
+    st=validate_export()
+    if url:p.remote(url,"SBM")
+    st["url"]=url
+    publish(CURRENT,st,{},remote_change=True)
+    print("已更新远程地址，服务和安卓 JSON 未改变。原托管地址需自行撤销。")
+
+def toggle_mode():
+    st=state()
+    node=p.validate_node(CURRENT,st,EXPORTS[:3])
+    docs={}
+    for platform in ("desktop","apple"):
+        name=platform+".json"
+        cfg=json.loads((CURRENT/"export"/name).read_bytes())
+        old=p.client(node,platform,st["split"])
+        p.valid(cfg==old,name+" 有自定义设置，已停止切换")
+        docs[name]=p.client(node,platform,not st["split"])
+    refresh_android(toggle=True,extra=docs)
+    print("当前主配置", "全局代理" if st["split"] else "国内直连，海外走节点")
 
 def select_profile():
     st=state()
@@ -134,10 +211,11 @@ def select_profile():
     p.valid(key in ("","1","2","3","4"),"无效选项")
     refresh_android(list(p.PROFILES)[int(key)-1] if key else None)
 
-def refresh_android(profile=None):
+def refresh_android(profile=None,*,toggle=False,extra=None):
     """Run under the manager lock. Keep custom rules and credentials intact."""
     st=p.migrate_state(state())
     choice=profile or st["profile"]
+    p.validate_node(CURRENT,st)
     out=CURRENT/"export"
     cfg=json.loads((out/"android.json").read_text(encoding="utf8"))
     route=cfg.get("route")
@@ -147,24 +225,39 @@ def refresh_android(profile=None):
     p.valid(len(nodes)==1,"节点不匹配，未刷新")
     split=st.get("split",True)
     strategy=android_strategy()
-    updated=p.client(nodes[0],"android",split,strategy=strategy,profile=choice)
+    updated=p.client(nodes[0],"android",not split if toggle else split,strategy=strategy,profile=choice)
     # Match shipped routing blocks before replacing them. Preserve unrelated fields.
     old=p.client(nodes[0],"android",split,legacy=True)
     known=[old]+[p.client(nodes[0],"android",split,strategy=s,profile=mode)
                  for mode in p.PROFILES for s in ("ipv4_only","prefer_ipv4")]
-    route["auto_detect_interface"]=True
+    # Recognize only the exact previous package list. Explicit custom values are protected.
+    route.setdefault("auto_detect_interface",True)
+    import copy
+    previous=copy.deepcopy(known)
+    for item in previous:
+        for rule in item["route"]["rules"]:
+            if "package_name" in rule:rule["package_name"]=list(p.APPS)
+    known+=previous
     p.valid(any(route==c["route"] and cfg.get("dns")==c["dns"] and cfg.get("http_clients")==c.get("http_clients") for c in known),
             "检测到自定义路由或 DNS，已保留原文件，请先对照自定义设置")
-    st.update(profile=choice,template_version=p.TEMPLATE)
+    st.update(profile=choice,template_version=p.TEMPLATE,split=not split if toggle else split)
     if "http_clients" in updated:cfg["http_clients"]=updated["http_clients"]
     else:cfg.pop("http_clients",None)
     cfg["dns"]=updated["dns"]
     cfg["route"]=updated["route"]
     for inbound in cfg["inbounds"]:
         if inbound.get("type")=="tun":inbound.pop("strict_route",None)
-    if cfg!=json.loads((out/"android.json").read_bytes()) or st!=json.loads((CURRENT/"state.json").read_bytes()):
-        publish_android(CURRENT,cfg,st)
-    else:check(out/"android.json")
+    docs={"android.json":cfg,**variants(nodes[0],strategy),**(extra or {})}
+    for name in VARIANTS:
+        if (out/name).exists():
+            existing=json.loads((out/name).read_bytes())
+            valid_old=any(existing==variants(nodes[0],s)[name] for s in ("ipv4_only","prefer_ipv4"))
+            p.valid(valid_old,name+" 已被修改，请备份后移走再刷新")
+    if st!=json.loads((CURRENT/"state.json").read_bytes()) or any(
+            not (out/name).is_file() or doc!=json.loads((out/name).read_bytes()) for name,doc in docs.items()):
+        publish(CURRENT,st,docs)
+    else:
+        for name in docs:check_client(out/name)
     print("模板",p.PROFILES[choice])
     print("安卓配置已校验，地址策略",strategy,"。保留节点，未重启服务。")
     print(f"请重新导入并选中新配置。运行 sudo {CLI} qr 扫码，或 sudo {CLI} qr-file 导出新静态码。")
@@ -185,13 +278,49 @@ def swap(name,d):
     tmp.symlink_to(d,target_is_directory=True)
     os.replace(tmp,ROOT/name)
 
+def protect_history():
+    # Root can still reactivate a protected version through service_ready().
+    current=CURRENT.resolve()
+    for d in HISTORY.iterdir():
+        if d.is_symlink() or not d.is_dir() or d==current or not (d/"state.json").is_file():continue
+        os.chmod(d,0o700)
+
+def begin_switch(old,active,enabled):
+    import operations
+    journal=HISTORY/".switch-pending"
+    p.valid(not journal.exists(),"节点切换未恢复")
+    with tempfile.NamedTemporaryFile("w",dir=HISTORY,delete=False) as f:
+        json.dump(dict(old=old.name if old else None,active=active,enabled=enabled),f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name,journal)
+    operations.sync_dir(HISTORY)
+
+def recover_switch():
+    journal=HISTORY/".switch-pending"
+    if not journal.exists():return
+    info=json.loads(journal.read_bytes())
+    if info["old"]:
+        d=HISTORY/info["old"]
+        p.valid(d.parent==HISTORY and d.name not in (".","..") and d.is_dir() and not d.is_symlink(),"回退目录无效")
+        swap("current",d)
+    else:CURRENT.unlink(missing_ok=True)
+    if info["active"] and info["old"]:
+        run("systemctl","restart","sbm.service",timeout=35)
+    else:run("systemctl","stop","sbm.service",timeout=35)
+    if not info["enabled"]:run("systemctl","disable","sbm.service")
+    journal.unlink()
+    print("已恢复上次切换前的节点。")
+
 def enable(d):
     p.valid(d.is_dir() and d.parent==HISTORY,"无可用版本")
     service_ready(d)
     old=CURRENT.resolve() if CURRENT.is_symlink() else None
     active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
-    swap("current",d)
+    enabled=subprocess.run(["systemctl","is-enabled","--quiet","sbm.service"]).returncode==0
+    begin_switch(old,active,enabled)
     try:
+        swap("current",d)
         run("systemctl","restart","sbm.service",timeout=35)
         time.sleep(2)
         run("systemctl","is-active","--quiet","sbm.service")
@@ -204,9 +333,12 @@ def enable(d):
         if old:
             swap("current",old)
             if active:run("systemctl","start","sbm.service")
-        else:CURRENT.unlink()
+        else:CURRENT.unlink(missing_ok=True)
+        (HISTORY/".switch-pending").unlink()
         raise
+    (HISTORY/".switch-pending").unlink()
     if old and old!=d:swap("previous",old)
+    protect_history()
     print("已启用",d.name,"。导出目录",CURRENT/"export")
     if sys.stdin.isatty() and sys.stdout.isatty():
         try:
@@ -229,6 +361,7 @@ def show_links():
     print(f"SSH 自动扫码  sudo {CLI} qr  或菜单 20（二维码含凭据）")
     print(f"小窗口可用 sudo {CLI} qr-anim 切换多帧轮播")
     print("导入文件",out/"android.json")
+    if (out/"android-lite.json").is_file():print("首次启动规则超时可选轻量版，执行 sudo",CLI,"file lite")
     print(f"FinalShell 直传  sudo {CLI} file  或菜单 23")
     print("离线扫码",out/"scan.html")
     print("如需浏览器备用方案，可用 SFTP 下载 scan.html。")
@@ -350,14 +483,13 @@ def setup(kind=None,change=None,manual=False):
         elif change=="target":
             p.valid(kind=="vless","仅适用 REALITY")
             st["sni"]=choose_host()
-        elif change=="mode":st["split"]=not st["split"]
+        elif change=="mode":return toggle_mode()
         elif change=="reset":
             p.valid(input("旧凭据将失效。输入 RESET > ")=="RESET","已取消")
             st.update(p.create(kind,st["addr"],st["port"],st["sni"],BIN))
         elif change=="url":
             from getpass import getpass
-            st["url"]=getpass("已自行托管 android.json 的 HTTPS 地址，留空关闭 > ").strip()
-            if st["url"]:p.remote(st["url"],"SBM")
+            return set_remote(getpass("已自行托管 android.json 的 HTTPS 地址，留空关闭 > ").strip())
         elif change=="cert":p.valid(kind!="vless","REALITY 不需要自有证书")
         else:raise ValueError("未知操作")
     st["listen"]=listen_address()
@@ -398,7 +530,7 @@ def setup(kind=None,change=None,manual=False):
 
 def audit_url():
     import urllib.request
-    url=state().get("url")
+    url=validate_export().get("url")
     p.valid(url,"未设置远程配置")
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args): return None
@@ -437,8 +569,8 @@ def menu():
         ("安装节点 · 随机端口 20000–60000",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS")]),
         ("节点管理",[(5,"查看节点链接与配置文件"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
         ("远程配置",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
-        ("服务与诊断",[(13,"检测 VPS 的 UDP 连通性"),(14,"服务状态与日志"),(15,"回滚上一个节点"),(16,"BBR + FQ 管理"),(17,"停用服务"),(18,"启动服务"),(19,"校验本地配置")]),
-        ("官方安卓 sing-box 与自定义安装",[(20,"安卓直接扫码（自动适配窗口，A + 回车更多）"),(21,"自定义安装 · 地址、端口、证书"),(22,"选择 / 刷新安卓模板（保留节点，不重启）"),(23,"FinalShell 直传安卓 JSON 到电脑")]),
+        ("服务与诊断",[(13,"检测直出或节点 UDP / HTTPS"),(14,"服务状态与日志"),(15,"回滚上一个节点"),(16,"BBR + FQ 管理"),(17,"停用服务"),(18,"启动服务"),(19,"校验本地配置")]),
+        ("官方安卓 sing-box 与自定义安装",[(20,"安卓直接扫码（自动适配窗口，A + 回车更多）"),(21,"自定义安装 · 地址、端口、证书"),(22,"选择 / 刷新安卓模板（保留节点，不重启）"),(23,"FinalShell 直传 JSON · 当前 / 标准 / 轻量（推荐）")]),
         ("版本与维护",[(24,"备份程序和配置"),(25,"从 GitHub 更新管理脚本"),(26,"升级官方核心（版本与 SHA256）"),(27,"回退上次程序或核心升级"),(28,"卸载 SBM（保留配置和备份）"),(0,"退出")])]
     for title,items in groups:
         section(title)
@@ -505,6 +637,7 @@ def android_payload(diagnostic=False):
     return "SBM-TEST-"+st["kind"],test
 
 def checked_payload(diagnostic):
+    validate_export()
     name,cfg=android_payload(diagnostic)
     if diagnostic:
         with tempfile.TemporaryDirectory() as td:
@@ -649,6 +782,7 @@ def android_qrs(diagnostic=False,*,animated=False,auto=False):
     needed=len(values)
     width=len(p.matrix("a"*(len(values[0])+8)))
     values+=repair_frames(values)
+    seconds=round(len(values)*0.85)
     cache={}
     i=0
     print("\033[?1049h\033[?25l\033[2J",end="",flush=True)
@@ -670,6 +804,7 @@ def android_qrs(diagnostic=False,*,animated=False,auto=False):
             if diagnostic=="ipv4":kind="IPv4 "+kind
             elif diagnostic:kind="TEST 全局 "+kind
             title=f"{kind} {i+1}/{len(values)}  回车退出  A 更多"
+            if cols>=75:title+=f"  约 {seconds}s/轮 · 菜单23可直传"
             if cols<55:title=f"{i+1}/{len(values)} Enter:exit A:more"
             print("\033[H"+title+"\033[K\n"+cache[i],end="",flush=True)
             if select.select([sys.stdin],[],[],0.85)[0]:
@@ -714,6 +849,7 @@ def qr_menu():
     if choice=="2":
         p.valid(st.get("url"),f"没有绑定 HTTPS 配置。安卓导入请选择 1，或运行 sudo {CLI} qr。")
         audit_url()
+    if choice=="3":validate_export()
     f=CURRENT/"export"/("remote.txt" if choice=="2" else "node.txt")
     p.valid(f.exists(),"缺少此链接，请选择 1 导入完整配置。")
     import qrcode
@@ -756,7 +892,8 @@ def send_zmodem(src):
             return False
         # No SFTP access is needed here. Only expose a user-readable copy on fallback.
         with tempfile.TemporaryDirectory(prefix="sbm-send-") as d:
-            path=Path(d)/("sbm-sfa-"+secrets.token_hex(4)+".json")
+            label=src.stem.replace("android","").strip("-")
+            path=Path(d)/("sbm-sfa-"+(label+"-" if label else "")+secrets.token_hex(4)+".json")
             with path.open("xb") as f:
                 path.chmod(0o600)
                 f.write(src.read_bytes())
@@ -769,11 +906,12 @@ def send_zmodem(src):
         print("直传未完成，改用手动下载。",exc)
         return False
 
-def desktop_file(*,manual=False):
+def desktop_file(*,manual=False,variant="current"):
     p.valid(sys.stdin.isatty() and sys.stdout.isatty(),"请在交互 SSH 终端中运行")
-    st=state()
-    src=CURRENT/"export/android.json"
-    check(src)
+    names={"current":"android.json","standard":VARIANTS[0],"lite":VARIANTS[1]}
+    p.valid(variant in names,"可选 current、standard 或 lite")
+    st=validate_export(names[variant])
+    src=CURRENT/"export"/names[variant]
     if not manual and send_zmodem(src):
         return
     manual_file(src,st)
@@ -816,6 +954,18 @@ def maintenance(action,*args):
     # exec releases the non-inheritable menu lock. The maintenance process locks again.
     os.execv("/usr/bin/python3",["python3","-I",str(HERE/"operations.py"),action,*args])
 
+def node_probe():
+    validate_export()
+    print("从 VPS 经当前节点测试 HTTPS 与 UDP。云 NAT 不支持回环时可能失败，不能替代手机通话测试。")
+    return diagnose.probe(CURRENT/"export/android.json",BIN)
+
+def choose_file():
+    print("1. 当前配置（回车）  2. 标准分流  3. 轻量分流（免下载规则）  0. 返回")
+    key=input("选择下载文件 > ").strip()
+    if key=="0":return
+    p.valid(key in ("","1","2","3"),"无效选项")
+    desktop_file(variant={"2":"standard","3":"lite"}.get(key,"current"))
+
 def dispatch(key):
     if key in ("1","2","3","4"):setup(p.TYPES[int(key)-1])
     elif key=="21":
@@ -829,21 +979,34 @@ def dispatch(key):
         for f in sorted((CURRENT/"export").iterdir()):print(f)
     elif key in ("6","7","8","9","10","11"):setup(change=["port","reset","target","mode","cert","url"][int(key)-6])
     elif key=="12":audit_url()
-    elif key=="13":diagnose.probe(None,None)
+    elif key=="13":
+        key=input("1. VPS 直出 UDP（回车）  2. 经节点 HTTPS + UDP  0. 返回 > ").strip()
+        if key=="2":node_probe()
+        elif key in ("","1"):diagnose.probe(None,None)
+        else:p.valid(key=="0","无效选项")
     elif key=="14":
         subprocess.run(["systemctl","is-active","sbm.service"])
         run("journalctl","-u","sbm.service","-n","30","--no-pager")
     elif key=="15":enable((ROOT/"previous").resolve())
     elif key=="16":run("bash",HERE/"bbr.sh")
     elif key=="17":run("systemctl","disable","--now","sbm.service")
-    elif key=="18":state();run("systemctl","enable","--now","sbm.service")
+    elif key=="18":
+        import operations
+        state()
+        check(CURRENT/"service/server.json")
+        run("systemctl","enable","--now","sbm.service")
+        time.sleep(2)
+        operations.listener_ready()
     elif key=="19":
-        state();check(CURRENT/"service/server.json")
-        for f in (CURRENT/"export").glob("*.json"):check(f)
-        print("内核检查通过")
+        st=state()
+        p.validate_node(CURRENT,st,EXPORTS)
+        check(CURRENT/"service/server.json")
+        for name in EXPORTS:check_client(CURRENT/"export"/name)
+        if st["kind"]!="vless":print("证书剩余天数",p.certificate_days(CURRENT/"service",st))
+        print("节点一致性检查通过。未测试公网可达性。")
     elif key=="20":auto_qr()
     elif key=="22":select_profile() if sys.stdin.isatty() else refresh_android()
-    elif key=="23":desktop_file()
+    elif key=="23":choose_file()
     elif key in MAINTENANCE:maintenance(MAINTENANCE[key])
     else:p.valid(key=="0","无效菜单项")
 
@@ -857,7 +1020,8 @@ def main():
         print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
         print(f"sudo {CLI} qr4 | qr4-file   安卓 IPv4 测试，保留当前分流")
         print(f"sudo {CLI} refresh-android [standard|compat|preview|lite]  刷新安卓配置，保留原节点")
-        print(f"sudo {CLI} file | sz        FinalShell 直传安卓 JSON")
+        print(f"sudo {CLI} file [lite|standard]   FinalShell 直传安卓 JSON")
+        print(f"sudo {CLI} probe             经节点检测 HTTPS 与 UDP")
         print(f"sudo {CLI} scp              手动下载指引（SFTP / SCP）")
         print(f"sudo {CLI} backup | update | core | revert | uninstall")
         print(f"sudo {CLI} check            校验当前服务端和客户端配置")
@@ -874,9 +1038,18 @@ def main():
         return
     def disconnect(sig,frame):raise SystemExit(128+sig)
     for sig in (signal.SIGHUP,signal.SIGTERM):signal.signal(sig,disconnect)
+    recover_switch()
     clean_export()
-    if CURRENT.is_symlink():recover_refresh(CURRENT)
+    if CURRENT.is_symlink():
+        recover_refresh(CURRENT)
+        protect_history()
     if sys.argv[1:]:
+        if len(sys.argv)==3 and sys.argv[1] in ("file","sz","scp"):
+            desktop_file(variant=sys.argv[2],manual=sys.argv[1]=="scp")
+            return
+        if sys.argv[1:]==["probe"]:
+            p.valid(node_probe(),"节点探测未全部通过")
+            return
         if len(sys.argv)==3 and sys.argv[1]=="refresh-android":
             refresh_android(sys.argv[2])
             return

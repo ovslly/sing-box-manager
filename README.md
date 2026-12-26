@@ -1,8 +1,27 @@
-# sing-box-manager 0.3.0 · Ubuntu 个人测试版
+# sing-box-manager 0.4.0 · Ubuntu 个人测试版
 
 使用官方 sing-box 1.14.11，优先支持官方 Android 客户端（SFA）。一次只启用一个协议和一个账户。VLESS + REALITY、Hysteria2、TUIC、AnyTLS 分开安装。选择新协议会更换凭据。已有节点升级请使用下面的刷新命令，保留当前节点和端口。
 
-## v0.3.0 升级说明
+## v0.4.0 升级说明
+
+已有节点建议直接更新程序并刷新安卓导出。先退出旧菜单，更新后在 FinalShell 里接收 JSON。保留手机上原有的可用配置，导入新文件并切换到它。
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh) --update-android
+sudo sb file lite
+```
+
+| 安卓文件 | 下载命令 | 使用场景 |
+| --- | --- | --- |
+| android-lite.json | `sudo sb file lite` | 首次导入推荐。免下载规则，直连 .cn 和常见国内域名。未覆盖的国内 IP 可能走节点 |
+| android-standard.json | `sudo sb file standard` | 官方客户端 1.14 起，国内域名和 IP 分流。空缓存启动需要经节点取回 4 份规则 |
+| android.json | `sudo sb file` | 当前主配置。菜单 9 和 22 控制其分流及版本，远程配置与默认二维码也使用它 |
+
+两份独立分流文件始终使用同一节点，选择下载不会切换主配置。轻量版仍需要可用节点和 DNS。安卓分流把官方 YouTube 和现有通信应用的公网流量优先交给节点。菜单 9 只切换客户端分流，11 只更新托管信息，两者均不重启服务。需要自己同步远程文件。
+
+旧版只更新程序后，请用菜单 22 生成补充文件。菜单 19 会核对状态、服务端入站、所有客户端的节点参数、链接和证书。端口、账号或证书不一致时停止导出，请先核对备份，勿直接删除节点。菜单 20、22、23 会检查所选文件与当前节点是否一致。菜单 22 拒绝覆盖未识别的自定义路由、DNS 或手改的补充文件。恢复旧模板前先备份，菜单 15 回滚整个节点，不能用作单个客户端文件的撤销。
+
+### 只更新管理程序
 
 已安装用户先退出旧菜单，运行下方命令。保留原节点、端口、凭据、核心和正在使用的手机配置。阶段校验会启动仅监听本机回环地址的临时测试实例。
 
@@ -33,7 +52,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main
 
 首次运行完成安装后进入菜单。已经安装时会询问是否更新管理程序，保留当前节点和端口。退出后，root 输入 `sb`，普通用户输入 `sudo sb`。需要同时刷新安卓导出时使用下方的 `--update-android` 命令。
 
-入口固定本版源码提交，解压到临时目录校验 8 个程序文件的 SHA256 后调用安装器。固定版本请将安装链接中的 main 替换成 v0.3.0 或该版本发布提交的完整 SHA。入口脚本本身仍需信任 GitHub 仓库，校验不等于发布者签名。压缩包下载失败且已安装 Git 时自动改用浅克隆。脚本退出后清理临时目录。保留配置卸载后，可在同一命令末尾加 `--resume` 恢复安装。
+入口固定本版源码提交，解压到临时目录校验 8 个程序文件的 SHA256 后调用安装器。固定版本请将安装链接中的 main 替换成 v0.4.0 或该版本发布提交的完整 SHA。入口脚本本身仍需信任 GitHub 仓库，校验不等于发布者签名。压缩包下载失败且已安装 Git 时自动改用浅克隆。脚本退出后清理临时目录。保留配置卸载后，可在同一命令末尾加 `--resume` 恢复安装。
 
 ## 本版变化
 
@@ -43,7 +62,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main
 
 ## FinalShell 直接下载
 
-选择 **23**，或执行 `sudo sb sz`。首次缺少 `lrzsz` 时按回车安装，输入 n 可改为手动下载。脚本通过当前 SSH 会话发送 `sbm-sfa-随机值.json`，请在 FinalShell 的下载记录中查看实际保存位置，通常在本机桌面的 `fsdownload` 文件夹。无需填写 SSH 端口或启动 HTTP 服务。官方安卓客户端选择从本地文件导入。
+选择 **23** 后用 1 取当前、2 取标准、3 取轻量，或执行 `sudo sb sz`。首次缺少 `lrzsz` 时按回车安装，输入 n 可改为手动下载。脚本通过当前 SSH 会话发送 `sbm-sfa-随机值.json`，请在 FinalShell 的下载记录中查看实际保存位置，通常在本机桌面的 `fsdownload` 文件夹。无需填写 SSH 端口或启动 HTTP 服务。官方安卓客户端选择从本地文件导入。
 
 终端须支持 ZMODEM。如 45 秒内未完成，脚本会改为显示手动下载路径。若终端提示发送结束但本机找不到文件，运行 `sudo sb scp`。JSON 含节点凭据，避免保存到同步目录，导入后删除不需要的副本。
 
@@ -77,7 +96,7 @@ IPv4 码从当前 `android.json` 副本生成，设置 [DNS 策略](https://sing
 bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh) --update-android
 ```
 
-支持 0.1.4–0.1.8 原版和带安装清单的 0.2.x / 0.3.x。先核对安装文件，备份再升级。原节点、端口、系统服务和核心保持不变。刷新只迁移已识别的安卓分流模板，保留全局或分流选择以及原节点参数。检测到手工更改的路由或 DNS 时停止刷新。实际变更前把原 `android.json` 和 `scan.html` 保存为 `/etc/sbm/current/` 下的同名 `.previous` 文件。旧文件保留至下一次刷新发生变更。
+支持 0.1.4–0.1.8 原版和带安装清单的 0.2.x / 0.3.x / 0.4.x。先核对安装文件，备份再升级。原节点、端口、系统服务和核心保持不变。刷新只迁移已识别的安卓分流模板，保留全局或分流选择以及原节点参数。检测到手工更改的路由或 DNS 时停止刷新。实际变更前把原 `android.json` 和 `scan.html` 保存为 `/etc/sbm/current/` 下的同名 `.previous` 文件。旧文件保留至下一次刷新发生变更。
 
 **已导入手机的本地配置不会自动改变。** 请运行 `sudo sb qr` 重新扫码，或运行 `sudo sb qr-file` 获取新的静态码，导入后选中新配置。远程配置用户还需同步托管文件。保留旧配置直到验证通过。菜单 15 会回退整个节点，切回历史节点后若是旧导出，可用菜单 22 再刷新。
 
@@ -151,7 +170,7 @@ sudo sb link
 1. 菜单 1 一键无域名 REALITY（VLESS + Vision，TCP）。不需要自有域名、DNS 解析或申请证书。脚本在本机对 www.microsoft.com、www.apple.com 和 www.cloudflare.com 测试 TLS 1.3、证书、h2 和主页响应，按三次握手中位耗时优选。握手目标与 VPS 连接地址不同。若全部不合格，会停止并保留旧节点。菜单 21 可手动指定候选，菜单 8 可更换已有目标。
 2. 菜单 2 选择 HY2，3 为 TUIC，均用 UDP。菜单 4 为 AnyTLS，使用 TCP。快速安装自动生成自签证书。菜单 21 支持已有受信证书链和无口令私钥，要求精确域名 SAN。留空则生成 365 天自签证书，官方 JSON 内嵌信任证书。系统不会自动续签，菜单 10 在到期前更换，更换自签证书需重新导入。请自行在云安全组和 UFW 仅放行所选端口对应的协议，保留 SSH 访问。不要重用已被占用的端口。
 3. 服务启用后用 `sudo sb qr` 扫码。客户端不支持 QRS 时可安全传输 `android.json` 到手机本地导入。电脑和 Apple 端分别使用 `desktop.json`、`apple.json`。首次使用国内分流时仍需联网拉取规则。
-4. node.txt 和通用节点码供兼容该 URI 的程序使用。原生链接不携带分流。自签 HY2 使用 pinSHA256，目标客户端必须正确执行指纹校验。TUIC 和 AnyTLS 自签证书缺少统一可验证的分享字段，因此仅输出完整配置；需通用链接请选择受信证书。未开启 insecure。
+4. node.txt 和通用节点码供兼容该 URI 的程序使用。原生链接不携带分流。自签 HY2 使用 pinSHA256，目标客户端必须正确执行指纹校验且信任自签证书。优先使用完整 JSON。TUIC 和 AnyTLS 自签证书缺少统一可验证的分享字段，因此仅输出完整配置；需通用链接请选择受信证书。未开启 insecure。
 5. 普通 sing-box:// 远程码只在绑定实际可用的 HTTPS 地址后生成。先把该版本的 android.json 放在你自己控制、带独立高熵访问凭证的 HTTPS 地址，禁用目录列表和地址日志。用菜单 11 绑定、12 校验、20 → A → 2 显示终端码。未实现托管服务或自动上传。每次变更后同步文件并再次校验，撤销链接要在托管端完成。不要把配置放入 GitHub。
 6. 如果普通用户无法访问 root 导出目录，请通过受控的管理员通道取回需要的单个文件，不要开放整个目录。scan.html、所有二维码、备份和订阅地址都按密码保管。
 
@@ -161,7 +180,7 @@ sudo sb link
 
 安卓导出检测 VPS 的 IPv6 HTTPS 出口，先访问 api64.ipify.org，失败再试 ipv6.icanhazip.com。服务方可看到出口地址。检测到 IPv6 出口使用 `prefer_ipv4`，否则使用 `ipv4_only`。该策略同时用于 DNS 和路由解析。双栈 TUN 保留，测试码 20 → A → 7 才会移除 TUN 的 IPv6 地址。国内 DoH 用 223.5.5.5，远端 DoH 使用代理访问 1.1.1.1。可用 `sudo SB_V6=0 sbm refresh-android` 或 `sudo SB_V6=1 sbm refresh-android` 对本次导出指定策略。此设置不改变系统网络或 VPS 监听。
 
-- VPS 菜单 13 测本机直出至 stun.l.google.com UDP 19302。测试仅发送 3 个绑定请求，不记录公网地址。
+- VPS 菜单 13 选 1 测本机直出至 stun.l.google.com UDP 19302。测试仅发送 3 个绑定请求，不记录公网地址。选 2 或执行 `sudo sb probe` 经当前节点测试 HTTPS 和 STUN。云 NAT 可能不支持回连自身公网 IP，不能代替手机实测。
 - 若要验证经过节点的传输，请在另一台电脑关闭已有 VPN，准备 Python、curl 和官方核心，运行 python diagnose.py --profile android.json --core /absolute/path/to/sing-box 。此测试临时创建仅回环监听的 HTTP 与 UDP 入口，访问 gstatic 和 Google STUN。它验证节点本身，绕过手机分流。公网测试会向上述服务发包，单个服务超时不能证明全部 UDP 被封。
 - HTTPS 正常且 STUN 失败时优先比较 VPS 直出结果。两者均正常时查看手机 sing-box 日志是否命中 proxy。保持同一服务器、网络、联系人，测试接听、拨出、双向声音、30 分钟连续通话，再切换 Wi-Fi 和蜂窝重测。验证国内出口和海外出口，记录匿名结果，不回传个人配置。
 - 菜单 16 可选系统级 BBR 与 FQ，影响整机。默认队列设置不会强制改写在线网卡，需检查实际 tc 输出。QUIC 采用协议自身默认拥塞控制。
@@ -175,7 +194,7 @@ sudo sb link
 - 地址探测成功后在同一菜单进程缓存约 90 秒。公网地址优先 IPv4，失败时尝试 IPv6。只在创建节点或刷新时使用，不会修改系统网络设置。
 
 
-配置及凭据放在 /etc/sbm/versions，当前指针为 current。切换前逐一执行官方配置检查，服务启动检查失败尝试回滚。菜单 15 回退到上一份节点设置（旧账号会恢复，记得同步客户端）。历史版本会保留，保护 root 权限。17 停用、18 启动、19 校验。
+配置及凭据放在 /etc/sbm/versions，当前指针为 current。切换前逐一执行官方配置检查，服务启动检查失败尝试回滚。菜单 15 回退到上一份节点设置（旧账号会恢复，记得同步客户端）。历史版本保留，非当前节点目录收紧至 root 权限。若中断切换，下一次打开菜单会尝试恢复。证书在检查及导出时提示剩余 30 天以内的情况，外部证书续期后用菜单 10 重新导入。17 停用、18 启动、19 校验。
 
 - 24 将当前配置、所有节点、程序、服务单元和启动命令备份到 `/var/backups/sbm/`。压缩包含完整凭据，只有 root 应能访问。另行保留或删除旧备份。
 - 25 拉取 `ovslly/sing-box-manager` 的 main，显示提交，输入 UPDATE 后校验、备份、替换管理程序。不会自动改安卓导出。需要新模板时再选 22。管理程序升级不迁移 systemd 单元。
@@ -185,9 +204,9 @@ sudo sb link
 
 ## 复验与范围
 
-GitHub Actions 选择 Ubuntu smoke tests → Run workflow，在临时 Ubuntu 22.04/24.04 机器上验证安装、端口切换、回滚及停止。自动校验 1.13.12、1.14.11、1.15.0-beta.5 的安卓目标模板。工作流不读取你的 VPS 密钥，也不会自动向 VPS 部署。运行前检查脚本。26.04 未纳入自动矩阵。
+GitHub Actions 在 main 和 upgrade 分支推送时运行，也能手动触发。覆盖 Ubuntu 22.04、24.04 和 24.04 ARM64 的安装、节点切换、回滚、无重启刷新、卸载及恢复。自动校验 1.13.12、1.14.11、1.15.0-beta.5 的安卓目标模板。工作流不读取你的 VPS 密钥，也不会自动向 VPS 部署。运行前检查脚本。26.04 未纳入自动矩阵。
 
-本地将 SING_BOX 设为官方核心绝对路径，依次运行 test_menu.py、test_sbm.py、test_qr.py、test_transport.py、test_release.py。测试依赖 cryptography、qrcode、numpy、zxing-cpp。仅 test_transport.py 使用回环模拟服务端，临时去掉私网拒绝规则并替换握手目标。测试夹具使用保留地址。来源及待验收项见 docs。
+本地将 SING_BOX 设为官方核心绝对路径，依次运行 test_menu.py、test_sbm.py、test_qr.py、test_transport.py、test_release.py。测试依赖 cryptography、qrcode、numpy、zxing-cpp。test_transport.py 使用回环模拟服务端，临时去掉私网拒绝规则并替换握手目标。测试夹具使用保留地址。来源及待验收项见 docs。
 
 本版未提供多账号、自动地区库、远程配置托管、证书自动续签或自定义分流编辑器。未验证外部客户端 URI 支持、Apple 实机或真实运营商通话。
 

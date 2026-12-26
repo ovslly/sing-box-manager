@@ -80,7 +80,11 @@ install -m644 manager.py profilegen.py diagnose.py operations.py maintenance.sh 
 python3 -m py_compile "$tmp/"*.py
 bash -n "$tmp/bbr.sh"
 if (( resume )) && [[ -L /etc/sbm/current ]]; then
+    if [[ -f /etc/sbm/.retained-core && $(sha256sum "$tmp/sing-box" | cut -d' ' -f1) != "$(cat /etc/sbm/.retained-core)" ]]; then
+        echo "保留节点曾使用不同核心。恢复使用 $version，核验成功后仍需手动启动。"
+    fi
     "$tmp/sing-box" check -c /etc/sbm/current/service/server.json
+    /usr/bin/python3 -EsB "$tmp/diagnose.py" --core "$tmp/sing-box" --preflight /etc/sbm/current/state.json
 fi
 install -d -m755 "$root" /usr/local/bin
 install -m755 "$tmp/sing-box" "$root/"
@@ -95,7 +99,7 @@ printf '%s\n' '#!/bin/sh' 'cd /opt/sbm && exec /usr/bin/python3 -E -s /opt/sbm/m
 chmod 755 /usr/local/bin/sbm
 /usr/bin/python3 -I "$root/operations.py" record
 if (( resume )); then
-    rm -f -- /etc/sbm/.retained
+    rm -f -- /etc/sbm/.retained /etc/sbm/.retained-core
     echo '恢复完成。请核对后使用菜单 18 启动原节点。'
 fi
 systemctl daemon-reload

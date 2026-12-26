@@ -10,7 +10,7 @@ APPS=["org.telegram.messenger","org.telegram.messenger.web","org.thunderdog.chal
 def valid(ok,msg):
     if not ok: raise ValueError(msg)
 
-VERSION="0.3.0"
+VERSION="0.4.0"
 SCHEMA=1
 TEMPLATE=2
 PROFILES={"standard":"标准 1.14+", "compat":"兼容 1.13", "preview":"测试 1.15", "lite":"轻量 1.13+"}
@@ -37,6 +37,23 @@ def migrate_state(data):
     valid(type(st.get("split")) is bool and st.get("profile") in PROFILES,"未知分流模式或模板")
     valid(type(st.get("template_version")) is int and 1<=st["template_version"]<=TEMPLATE,
           "无法读取该模板版本，保留原文件")
+    k=st["kind"]
+    for field in ("addr","sni"):
+        valid(isinstance(st.get(field),str) and host(st[field])==st[field],"节点地址缺失或异常 "+field)
+    if k in ("vless","tuic"):
+        try:valid(str(uuid.UUID(str(st.get("uuid"))))==st["uuid"],"UUID 格式不正确")
+        except (ValueError,KeyError):raise ValueError("UUID 格式不正确") from None
+    if k=="vless":
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        for field in ("private","public"):
+            valid(isinstance(st.get(field),str) and re.fullmatch(r"[\w-]{43}",st[field],re.ASCII),"缺失或无效的 REALITY 字段 "+field)
+        priv=X25519PrivateKey.from_private_bytes(base64.urlsafe_b64decode(st["private"]+"="))
+        pub=priv.public_key().public_bytes(ser.Encoding.Raw,ser.PublicFormat.Raw)
+        valid(base64.urlsafe_b64encode(pub).decode().rstrip("=")==st["public"],"REALITY 公私钥不对应")
+        valid(isinstance(st.get("sid"),str) and re.fullmatch(r"(?:[0-9a-fA-F]{2}){1,8}",st["sid"]),"short_id 无效")
+    else:
+        valid(isinstance(st.get("password"),str) and st["password"],"缺少节点密码")
     return st
 
 def host(s):
@@ -92,6 +109,23 @@ def certificate(d,st,existing=None):
     (d/"cert.pem").write_bytes(pem)
     (d/"key.pem").write_bytes(priv.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption()))
 
+def certificate_days(d,st):
+    from cryptography import x509
+    from cryptography.hazmat.backends import default_backend
+    from cryptography.hazmat.primitives import serialization as ser
+    crt=x509.load_pem_x509_certificate((d/"cert.pem").read_bytes(),default_backend())
+    key=ser.load_pem_private_key((d/"key.pem").read_bytes(),None,default_backend())
+    fmt=(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo)
+    valid(crt.public_key().public_bytes(*fmt)==key.public_key().public_bytes(*fmt),"证书和密钥不匹配")
+    try:san=crt.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:raise ValueError("证书缺少 SAN") from None
+    valid(st["sni"] in [str(x.value) for x in san if isinstance(x,(x509.DNSName,x509.IPAddress))],"证书 SAN 与节点不匹配")
+    now=datetime.datetime.now(datetime.timezone.utc)
+    start=crt.not_valid_before_utc if hasattr(crt,"not_valid_before_utc") else crt.not_valid_before.replace(tzinfo=datetime.timezone.utc)
+    end=crt.not_valid_after_utc if hasattr(crt,"not_valid_after_utc") else crt.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+    valid(start<=now<end,"证书已过期或未生效，请用菜单 10 更换")
+    return (end-now).days
+
 def render(st,d):
     k=st['kind']
     user={x:st[x] for x in ('uuid','password') if x in st}
@@ -127,7 +161,7 @@ def client(node,platform,split=True,*,strategy='prefer_ipv4',legacy=False,profil
         c["http_clients"]=[dict(tag="rs",detour="proxy")]
         route["default_http_client"]="rs"
         route["rule_set"]=[dict(type="remote",tag=t+"-"+n,format="binary",http_client="rs",url=f"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/{t}/{n}.srs",update_interval="1d") for t in ("geoip","geosite") for n in ("telegram","cn")]
-        if platform=="android": rules.append(dict(package_name=APPS,outbound="proxy"))
+        if platform=="android": rules.append(dict(package_name=APPS+([] if legacy else ["com.google.android.youtube"]),outbound="proxy"))
         rules.extend([dict(rule_set=["geoip-telegram","geosite-telegram"],outbound="proxy"),dict(rule_set=["geosite-cn","geoip-cn"],outbound="direct")])
         dns['rules']=[dict(rule_set="geosite-telegram",server="remote"),dict(rule_set="geosite-cn",server="localdns")]
     if platform=="android" and not legacy:
@@ -157,6 +191,38 @@ def client(node,platform,split=True,*,strategy='prefer_ipv4',legacy=False,profil
             route["rules"].append(dict(domain_suffix=LOCAL_SUFFIX,outbound="direct"))
             dns["rules"]=[dict(domain_suffix=LOCAL_SUFFIX,server="localdns")]
     return c
+
+def validate_node(root,st,files=("android.json",)):
+    """Cross-check credentials and endpoints without printing their values."""
+    st=migrate_state(st)
+    if root.is_symlink():root=root.resolve()
+    srv=root/"service"
+    out=root/"export"
+    if st["kind"]!="vless":
+        days=certificate_days(srv,st)
+        if days<=30:print("证书剩余天数",days,"，请尽快用菜单 10 更换")
+    expected,node=render(st,srv)
+    actual=json.loads((srv/"server.json").read_bytes())
+    valid(isinstance(actual,dict) and actual.get("inbounds")==expected["inbounds"],"server.json 入站与状态不一致")
+    for name in files:
+        f=out/name
+        valid(f.is_file() and not f.is_symlink(),"缺少有效配置 "+name+"，请先用菜单 22 刷新")
+        cfg=json.loads(f.read_bytes())
+        valid(isinstance(cfg,dict) and isinstance(cfg.get("outbounds"),list),name+" 出站格式异常")
+        matches=[x for x in cfg["outbounds"] if isinstance(x,dict) and x.get("tag")=="proxy"]
+        valid(len(matches)==1,name+" 需要唯一 proxy")
+        for field,value in node.items():
+            valid(matches[0].get(field)==value,name+" 与当前节点不一致，字段 "+field)
+        valid(matches[0]==node,name+" 有未识别的出站参数，请核对备份")
+    uri=out/"node.txt"
+    if "pin" not in st or st["kind"]=="hysteria2":
+        valid(uri.is_file() and uri.read_text(encoding="utf8").strip()==link(st),"通用链接与当前节点不一致")
+    else:valid(not uri.exists(),"存在过期通用链接")
+    remote_file=out/"remote.txt"
+    if st.get("url"):
+        valid(remote_file.is_file() and remote_file.read_text(encoding="utf8").strip()==remote(st["url"],"SBM-"+st["kind"]),"远程链接与当前地址不一致")
+    else:valid(not remote_file.exists(),"存在过期远程链接")
+    return node
 
 def validate_templates(core,profiles=None,server=True):
     """Check disposable renders using the candidate binary. No real credentials."""

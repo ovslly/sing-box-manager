@@ -117,7 +117,7 @@ class Menu(unittest.TestCase):
                 src=Path(d)/"export/android.json"
                 src.parent.mkdir()
                 src.write_bytes(b'{"fixture":true}')
-                m.dispatch("23")
+                with patch.object(m,"validate_export"),patch("builtins.input",return_value=""):m.dispatch("23")
                 send.assert_called_once_with(src)
                 self.assertEqual(manual.call_count,int(not sent))
                 self.assertTrue(src.exists())
@@ -231,7 +231,7 @@ class Menu(unittest.TestCase):
             (root/"export").mkdir()
             (root/"export/android.json").write_text('{"test":true}')
             buf=io.StringIO()
-            with patch.dict(os.environ,TERM="xterm"),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((90,36))),patch.object(select,"select",side_effect=[([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True),patch("builtins.input",return_value="9"):
+            with patch.dict(os.environ,TERM="xterm"),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((90,36))),patch.object(select,"select",side_effect=[([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True),patch("builtins.input",return_value="9"),patch.object(m,"validate_export"):
                 m.qr_menu()
             self.assertEqual(buf.getvalue().count("\033[H"),2)
             self.assertIn("\033[?1049l",buf.getvalue())

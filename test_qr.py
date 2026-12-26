@@ -12,9 +12,17 @@ with tempfile.TemporaryDirectory() as td:
     d=pathlib.Path(td)
     for k in p.TYPES:
         st=p.create(k,'2001:db8::2',443,'example.net',os.environ['SING_BOX'])
-        if k!='vless':p.certificate(d,st)
-        srv,node=p.render(st,d)
-        cfg=p.client(node,'android')
+        from test_menu import m
+        from unittest.mock import patch
+        root=d/k
+        root.mkdir()
+        (root/"service").mkdir()
+        if k!="vless":p.certificate(root/"service",st)
+        with patch.object(m,"android_strategy",return_value="prefer_ipv4"):
+            m.generate(root,st,os.environ["SING_BOX"])
+        st=json.loads((root/"state.json").read_bytes())
+        cfg=json.loads((root/"export/android.json").read_bytes())
+        node=cfg["outbounds"][0]
         # Read the exported standalone SVG back as pixels, then decode the QR.
         import re,contextlib,io
         from unittest.mock import patch
@@ -29,14 +37,11 @@ with tempfile.TemporaryDirectory() as td:
             r=zxingcpp.read_barcode(np.kron(image,np.ones((5,5),dtype=np.uint8)))
             assert r and t.decode([r.text])==("SBM-"+k,cfg)
             print(k,"SSH OK",len(grid)+1,len(lines)+2)
-        out=d/"export"
-        out.mkdir(exist_ok=True)
-        (out/"android.json").write_text(json.dumps(cfg))
         mk=tempfile.mkstemp
         def local_file(**kw):
             kw["dir"]=d
             return mk(**kw)
-        with patch.object(m,"state",return_value=st),patch.object(m,"CURRENT",d),patch.object(tempfile,"mkstemp",side_effect=local_file),patch.dict(os.environ,{},clear=False),contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(m,"state",return_value=st),patch.object(m,"CURRENT",root),patch.object(m,"BIN",os.environ["SING_BOX"]),patch.object(tempfile,"mkstemp",side_effect=local_file),patch.dict(os.environ,{},clear=False),contextlib.redirect_stdout(io.StringIO()):
             os.environ.pop("SUDO_UID",None)
             m.qr_file()
         svg,=d.glob("sbm-android-*.svg")
@@ -54,7 +59,7 @@ with tempfile.TemporaryDirectory() as td:
         inputs={'QRS':arr}
         if k in ('tuic','anytls'):
             st.pop('pin')
-            node=p.render(st,d)[1]
+            node=p.render(st,root/"service")[1]
         val=scan(p.link(st))
         p.verify(st,val,node)
         inputs['URI']=[val]

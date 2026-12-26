@@ -172,7 +172,9 @@ def loopback(kind,d,core):
 def preflight(core,state_file):
     core=str(Path(core).resolve())
     if state_file and Path(state_file).exists():
-        p.migrate_state(json.loads(Path(state_file).read_bytes()))
+        st=p.migrate_state(json.loads(Path(state_file).read_bytes()))
+        d=Path(state_file).parent
+        p.validate_node(d,st,("android.json","desktop.json","apple.json"))
     p.validate_templates(core,("standard","preview","lite"))
     for kind in p.TYPES:
         with tempfile.TemporaryDirectory() as d:loopback(kind,Path(d),core)

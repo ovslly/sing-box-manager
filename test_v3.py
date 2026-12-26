@@ -7,7 +7,7 @@ import test_operations
 
 class VersionTests(unittest.TestCase):
     def test_schema(self):
-        old=dict(kind="vless",port=52101,addr="192.0.2.4",sni="example.org",uuid="unchanged",custom=1)
+        old=dict(p.create("vless","192.0.2.4",52101,"example.org",os.environ["SING_BOX"]),custom=1)
         st=p.migrate_state(old)
         self.assertEqual(st["schema_version"],1)
         self.assertEqual(st["profile"],"standard")
@@ -138,7 +138,11 @@ class MatrixTests(unittest.TestCase):
                 ("1.15.0-beta.5","7dc15f82b55ee52898286873e67fa8b32247a5f4de872ab4f7ab0cab79c54d90")]:
                 exe=Path("../work",version+".exe").resolve()
                 if os.environ.get("GITHUB_ACTIONS")=="true":
-                    name="sing-box-"+version+"-linux-amd64"
+                    import platform
+                    arch="arm64" if platform.machine() in ("aarch64","arm64") else "amd64"
+                    if arch=="arm64":
+                        digest={"1.13.12":"1ffa3b48ad6fa98f9fd810482e39bdd5b6157782ef11ce37d67bdcfd9338547a","1.15.0-beta.5":"ed4b3a3d05c237f0e2a9ac280839b740df0a778cfb7b37568660d30147c5ad4d"}[version]
+                    name="sing-box-"+version+"-linux-"+arch
                     pkg=tmp/(version+".tar.gz")
                     url=f"https://github.com/SagerNet/sing-box/releases/download/v{version}/{name}.tar.gz"
                     subprocess.run(["curl","-q","--proto","=https","-fsSL","--retry","2","-o",pkg,url],timeout=120,check=True)

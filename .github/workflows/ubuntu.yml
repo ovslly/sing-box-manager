@@ -1,5 +1,11 @@
 name: Ubuntu smoke tests
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'upgrade/**']
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -7,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -29,4 +35,16 @@ jobs:
           sudo systemctl is-active sbm
           sudo /usr/bin/python3 -c 'import json; assert json.load(open("/etc/sbm/current/state.json"))["port"] == 38443'
           printf '19\n' | sudo sbm
+          before=$(systemctl show sbm --property=MainPID --value)
+          sudo sbm refresh-android lite
+          printf '9\n' | sudo sbm
+          sudo sbm check
+          test "$before" = "$(systemctl show sbm --property=MainPID --value)"
+          sudo test -s /etc/sbm/current/export/android-lite.json
+          sudo test -s /etc/sbm/current/export/android-standard.json
+          printf '17\n' | sudo sbm
+          printf 'REMOVE\n' | sudo sbm uninstall
+          sudo bash install.sh --resume
+          printf '18\n' | sudo sbm
+          sudo systemctl is-active sbm
           printf '17\n' | sudo sbm

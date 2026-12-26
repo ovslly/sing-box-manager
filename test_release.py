@@ -9,6 +9,7 @@ import profilegen as p
 from test_operations import Maintenance
 from test_menu import Menu
 from test_v3 import VersionTests, RecoveryTests, MatrixTests
+from test_v4 import ExportTests, LifecycleTests
 class Release(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"),"Linux PTYs")
     def test_zmodem_roundtrip(self):
@@ -193,7 +194,7 @@ assert termios.tcgetattr(0)==before
             self.assertIn((out/"node.txt").read_text(),html.replace("&amp;","&"))
             self.assertIn((out/"remote.txt").read_text(),html.replace("&amp;","&"))
             for f,v in before.items():
-                if f.name in ("android.json","scan.html"):
+                if f.name in ("android.json","scan.html",*m.VARIANTS):
                     self.assertEqual((d/(f.name+".previous")).read_bytes(),v)
                 else:
                     self.assertEqual(f.read_bytes(),v)
@@ -216,7 +217,7 @@ assert termios.tcgetattr(0)==before
                         original["log"]["level"]="warn"
                         m.dump(src,original)
                         before=src.read_bytes()
-                        name,cfg=m.checked_payload("ipv4")
+                        with patch.object(m,"validate_export"):name,cfg=m.checked_payload("ipv4")
                         self.assertEqual(name,"SBM-IPv4-"+kind)
                         expected=json.loads(before)
                         expected["dns"]["strategy"]="ipv4_only"
@@ -261,7 +262,7 @@ assert termios.tcgetattr(0)==before
             p.certificate(d/"service",st)
             m.generate(d,st,exe)
             out=d/"export"
-            self.assertEqual(len(list(out.iterdir())),6)
+            self.assertEqual(len(list(out.iterdir())),8)
             self.assertTrue((out/"remote.txt").read_text().startswith("sing-box://"))
             for f in out.iterdir():
                 self.assertNotIn(b"PRIVATE KEY",f.read_bytes())

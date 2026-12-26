@@ -172,13 +172,21 @@ def listener_ready():
                                    text=True,timeout=10)
     require("pid="+pid+"," in result,"服务进程没有监听配置端口")
 
+def check_pending():
+    require(not (BASE/"versions/.switch-pending").exists(),"节点切换中断，请先打开 sb 恢复")
+    require(not (BASE/"current/.refresh-pending").exists(),"配置刷新中断，请先打开 sb 恢复")
+
 def verify(core,program=None):
     run(core,"version",timeout=15)
     current=BASE/"current"
     if current.is_symlink() or current.exists():
         require(current.is_symlink() and current.resolve().parent==BASE/"versions","节点目录异常")
-        for path in [current/"service/server.json",*sorted((current/"export").glob("*.json"))]:
-            run(core,"check","-c",path,timeout=25)
+        require(regular(current/"state.json"),"原节点状态缺失，停止更新")
+        run(core,"check","-c",current/"service/server.json",timeout=25)
+        # Server upgrades must not depend on parsing obsolete mobile dialects.
+        for name in ("android","desktop","apple"):
+            path=current/"export"/(name+".json")
+            require(regular(path) and isinstance(json.loads(path.read_bytes()),dict),"客户端文件异常 "+name)
     program=program or APP
     doctor=program/"diagnose.py"
     if regular(doctor) and b"def preflight(" in doctor.read_bytes():
@@ -200,6 +208,7 @@ def copy_atomic(source,target):
 
 def upgrade(source,with_core=False,only_core=False):
     """Stage everything before publishing. Keep the old program for one-step undo."""
+    check_pending()
     check_install()
     files=(CORE,) if only_core else CODE+((CORE,) if with_core else ())
     with tempfile.TemporaryDirectory(dir=APP.parent) as d:
@@ -282,11 +291,13 @@ def update_script():
         print("需要新版安卓模板时，执行 sudo sbm refresh-android 并重新导入。")
 
 def uninstall():
+    check_pending()
     check_install()
     require(not (BASE/"pre-bbr.conf").exists(),"请先用菜单 16 → 2 恢复 SBM 的 BBR 设置，再卸载")
     print("仅卸载 sbm.service 和管理程序。保留 /etc/sbm、sbm 账户、系统依赖和备份。")
     require(input("输入 REMOVE 确认卸载，直接回车取消 > ")=="REMOVE","已取消")
     snapshot()
+    (BASE/".retained-core").write_text(checksum(APP/CORE)+"\n")
     run("systemctl","disable","--now","sbm.service")
     if ALIAS.is_symlink() and os.readlink(ALIAS)==str(CMD):
         ALIAS.unlink()
