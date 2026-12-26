@@ -36,7 +36,6 @@ class Release(unittest.TestCase):
                 proc=stack.enter_context(subprocess.Popen(argv,stdin=slave,stdout=slave,cwd=cwd))
                 stack.callback(proc.kill)
                 return master,proc
-            rx,receiver=endpoint([tools/"rz","-b","-q"],recv)
             sender_code="""import sys,subprocess,termios
 from pathlib import Path
 import manager as m
@@ -49,9 +48,21 @@ m.transmit_sz(Path(sys.argv[2]))
 assert termios.tcgetattr(0)==before
 """
             tx,sender=endpoint([sys.executable,"-c",sender_code,tools/"sz",src],Path(__file__).resolve().parent)
-            end=time.monotonic()+18
+            # A terminal consumes the sender's start request before launching rz.
+            # Starting both independently can send two conflicting initial replies.
+            intro=b""
+            while b"\n" not in intro and b"\x8a" not in intro:
+                self.assertTrue(select.select([tx],[],[],5)[0],"No ZMODEM request")
+                intro+=os.read(tx,4096)
+                self.assertLess(len(intro),256)
+            self.assertIn(b"**\x18B00",intro)
+            rx,receiver=endpoint([tools/"rz","-b","-q","-t","20"],recv)
+            end=time.monotonic()+50
+            received=recv/src.name
             while sender.poll() is None or receiver.poll() is None:
-                self.assertLess(time.monotonic(),end,"ZMODEM timeout")
+                if time.monotonic()>=end:
+                    self.fail(f"ZMODEM timeout: sz={sender.poll()} rz={receiver.poll()} "
+                              f"complete={received.exists() and received.read_bytes()==src.read_bytes()}")
                 for fd in select.select([rx,tx],[],[],0.1)[0]:
                     data=os.read(fd,4096)
                     dest=tx if fd==rx else rx
