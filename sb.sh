@@ -20,7 +20,7 @@ main() {
     fi
     local repo=ovslly/sing-box-manager
     local src archive f
-    local ref=bc5b57ce6216a4376f9b48639f50fbb16306195e
+    local ref=43da159c202e9d830c19c362a6d6f63cb8bbf09b
     # Keep the directory name in scope for the EXIT trap, including installer failures.
     work=$(mktemp -d /tmp/sbm-install.XXXXXXXX)
     trap 'rm -rf -- "$work"' EXIT
@@ -44,11 +44,11 @@ main() {
         [[ -f "$src/$f" && ! -L "$src/$f" && -s "$src/$f" ]] || { echo "安装包文件异常 $f" >&2; return 1; }
     done
     (cd "$src" && sha256sum --check --strict - <<'SHA256'
-b54d94af79bd715358cb23ffe95820ddcd23f88f4985c767e3706ebea34ae8cb  install.sh
-3ad5c5ab6c1b5a6b6317c0586031ce3c06031e06ee0d6e6a355117213807a413  manager.py
-e731da7ca6ff4243a69feda5adb93151a1790353847030efb5942a2922adf38e  profilegen.py
-054dd77b40b0e26fdec4f3976286702fc25773837c7a1ac56dd46ef0ad01d2f6  diagnose.py
-2e327f29d8b5a07912a5e7b26fce208a6133aeca63ccedc23ea015df0c7867c3  operations.py
+13a774a4e0c3e9a4c6852444977db0ae8ac205f8a5da82a59f610345c26f7e10  install.sh
+5a2bc7dd9a3232fdf59623756ce47848fcde4c006c07177bb1893066ef6e2241  manager.py
+369a8d11533381e184b183bc6ef553702f7e9667312e0d069482e0d2bc454d0a  profilegen.py
+07cc429ad92a7091a583d8c190943401ece54c16e804d899f3500ce9b9a48299  diagnose.py
+5d3909a9807a4685f88df538807ea2c9eb31b8241280e02146cd9905bb4cdc2e  operations.py
 3cbe15883406c4972b0c80c057cbaafd05fa7ac35d3521c30cf4c91bf0ee8381  maintenance.sh
 6ecda847520a4d98b887d88d3a1da70a48b6c99a91b7366579ed8eb6602e4269  bbr.sh
 81c301a3144901a8ba7da6823d8dc328aa5ce4dfc37c0e7ad82c873cea37116f  sbm.service
