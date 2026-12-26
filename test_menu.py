@@ -32,7 +32,8 @@ class Menu(unittest.TestCase):
         with patch.object(m,"CURRENT",Path("missing-node")),contextlib.redirect_stdout(io.StringIO()) as out:
             m.menu()
         lines=out.getvalue().splitlines()
-        self.assertEqual(sorted(int(a.group(1)) for l in lines if (a:=re.match(r'^ *(\d+)\.',l))),list(range(22)))
+        self.assertEqual(sorted(int(a.group(1)) for l in lines if (a:=re.match(r'^ *(\d+)\.',l))),list(range(23)))
+        self.assertTrue(any("官方安卓" in l for l in lines))
         self.assertTrue(any("一键无域名 REALITY" in l for l in lines))
     def test_one_confirmation(self):
         for kind in p.TYPES:
@@ -68,6 +69,32 @@ class Menu(unittest.TestCase):
         with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value=""),patch.object(m,"android_qrs") as show:
             m.dispatch("20")
             show.assert_called_once()
+    def test_refresh_menu(self):
+        with patch.object(m,"refresh_android") as refresh:
+            m.dispatch("22")
+            refresh.assert_called_once()
+
+    def test_android_diagnostic(self):
+        from test_sbm import decode
+        for kind in p.TYPES:
+            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as d:
+                root=Path(d)
+                (root/"export").mkdir()
+                src=root/"export/android.json"
+                node={"tag":"proxy","type":kind,"server":"192.0.2.1","server_port":443}
+                m.dump(src,p.client(node,"android"))
+                before=src.read_bytes()
+                with patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":kind}):
+                    name,cfg=m.android_payload(True)
+                    self.assertEqual(m.android_payload(False)[1],json.loads(before))
+                self.assertIn("TEST",name)
+                self.assertEqual(cfg["outbounds"][0],node)
+                self.assertTrue(cfg["route"]["auto_detect_interface"])
+                self.assertEqual(cfg["route"]["final"],"proxy")
+                self.assertNotIn("rule_set",json.dumps(cfg))
+                self.assertNotIn("http_clients",cfg)
+                self.assertEqual(src.read_bytes(),before)
+                self.assertEqual(decode([m.static_frame(name,cfg)]),(name,cfg))
     def test_android_roundtrip(self):
         from test_sbm import decode
         cfg={"test":os.urandom(1000).hex()}

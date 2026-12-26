@@ -26,6 +26,24 @@ def decode(frames):
     return name,json.loads(read())
 
 class Tests(unittest.TestCase):
+    def test_android_socket_protection(self):
+        for split in (True, False):
+            for platform in ("android", "desktop", "apple"):
+                with self.subTest(platform=platform, split=split):
+                    cfg=p.client({"tag":"proxy"},platform,split)
+                    route=cfg["route"]
+                    self.assertEqual(route.get("auto_detect_interface"), None if platform=="apple" else True)
+                    self.assertEqual("rule_set" in route,split)
+                    self.assertEqual(route["final"],"proxy")
+                    if platform=="android":
+                        self.assertNotIn("strict_route",cfg["inbounds"][0])
+                        self.assertNotIn("stack",cfg["inbounds"][0])
+                    if platform=="desktop":
+                        self.assertTrue(cfg["inbounds"][0]["strict_route"])
+                    if platform=="android" and split:
+                        self.assertTrue(any("org.telegram.messenger" in r.get("package_name",[])
+                                            and r["outbound"]=="proxy" for r in route["rules"]))
+
     def test_qrs(self):
         config={"text":os.urandom(3000).hex()}
         f=p.frames("测试",config)

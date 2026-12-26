@@ -64,6 +64,9 @@ case "$1" in
     [[ "$answer" == REMOVE ]] || exit 1
     snapshot
     systemctl disable --now sbm.service
+    if [[ -L /usr/local/bin/sb && $(readlink /usr/local/bin/sb) == /usr/local/bin/sbm ]]; then
+        rm -f -- /usr/local/bin/sb
+    fi
     rm -f /etc/systemd/system/sbm.service /usr/local/bin/sbm
     systemctl daemon-reload
     rm -f /opt/sbm/{manager.py,profilegen.py,diagnose.py,bbr.sh,sing-box}

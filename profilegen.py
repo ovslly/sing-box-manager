@@ -84,11 +84,13 @@ def render(st,d):
     return dict(log=dict(level="warn"),inbounds=[inbound],outbounds=[dict(type="direct",tag="direct")],route=dict(rules=[dict(ip_is_private=True,action="reject")])),out
 
 def client(node,platform,split=True):
-    tun=dict(type="tun",tag="vpn",address=["172.19.0.1/30","fdfe:dcba:9876::1/126"],auto_route=True,strict_route=True)
+    tun=dict(type="tun",tag="vpn",address=["172.19.0.1/30","fdfe:dcba:9876::1/126"],auto_route=True)
+    if platform=="desktop":tun["strict_route"]=True
     rules=[{"action":"sniff","timeout":"500ms"},{"port":53,"action":"hijack-dns"},{"protocol":"dns","action":"hijack-dns"},{"ip_is_private":True,"outbound":"direct"}]
     dns=dict(servers=[dict(type="https",tag="localdns",server="223.5.5.5"),dict(type="https",tag="remote",server="1.1.1.1",detour="proxy")],rules=[],final="remote",reverse_mapping=True)
     route=dict(rules=rules,final="proxy",default_domain_resolver="localdns")
-    if platform=="desktop":route["auto_detect_interface"]=True
+    # SFA uses this dialer path to protect outbound sockets from its own VPN.
+    if platform in ("desktop","android"):route["auto_detect_interface"]=True
     c=dict(log=dict(level="info"),inbounds=[tun],outbounds=[node,dict(type="direct",tag="direct")],dns=dns,route=route)
     if split:
         c["experimental"]={"cache_file":{"enabled":True}}

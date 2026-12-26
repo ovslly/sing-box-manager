@@ -7,6 +7,71 @@ if os.name=="nt":
 import manager as m
 import profilegen as p
 class Release(unittest.TestCase):
+    def test_sb_entry(self):
+        base=Path(__file__).resolve().parent
+        installer=(base/"install.sh").read_text(encoding="utf8")
+        self.assertIn("ln -sT /usr/local/bin/sbm /usr/local/bin/sb",installer)
+        self.assertIn("command -v sb",installer)
+        self.assertIn("readlink /usr/local/bin/sb",(base/"maintenance.sh").read_text(encoding="utf8"))
+        if os.name=="nt" or not shutil.which("bash"):
+            return
+        for file in ("install.sh","maintenance.sh","bbr.sh"):
+            subprocess.run(["bash","-n",str(base/file)],check=True)
+        func="install_sb() {"+installer.split("install_sb() {",1)[1].split("\n}",1)[0]+"\n}"
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            (root/"sbm").touch(mode=0o755)
+            cmd=func.replace("/usr/local/bin",td)+"\ninstall_sb"
+            env=dict(os.environ,PATH=td+":/usr/bin:/bin")
+            for name in ("ln","readlink"):
+                (root/name).symlink_to(shutil.which(name))
+            env["PATH"]=td
+            for _ in range(2):
+                subprocess.run(["/bin/bash","-ec",cmd],env=env,check=True)
+                self.assertTrue((root/"sb").samefile(root/"sbm"))
+            (root/"sb").unlink()
+            (root/"sb").write_text("other program")
+            (root/"sb").chmod(0o755)
+            subprocess.run(["/bin/bash","-ec",cmd],env=env,check=True)
+            self.assertEqual((root/"sb").read_text(),"other program")
+
+    def test_refresh_android(self):
+        from test_sbm import decode
+        with tempfile.TemporaryDirectory() as t:
+            d=Path(t)
+            exe=os.environ.get("SING_BOX","sing-box")
+            st=p.create("vless","192.0.2.10",443,"example.org",exe)
+            st["url"]="https://example.org/test.json"
+            m.generate(d,st,exe)
+            out=d/"export"
+            cfg=json.loads((out/"android.json").read_text())
+            cfg["route"].pop("auto_detect_interface",None)
+            cfg["inbounds"][0]["strict_route"]=True
+            cfg["log"]["level"]="warn"
+            m.dump(out/"android.json",cfg)
+            (out/"scan.html").write_text("old")
+            before={f:f.read_bytes() for f in d.rglob("*") if f.is_file()}
+            with patch.object(m,"CURRENT",d),patch.object(m,"state",return_value=st),patch.object(m,"BIN",exe):
+                with patch.object(m,"check",side_effect=ValueError("bad profile")):
+                    with self.assertRaisesRegex(ValueError,"bad profile"):
+                        m.refresh_android()
+                self.assertTrue(all(f.read_bytes()==v for f,v in before.items()))
+                m.refresh_android()
+                m.refresh_android()
+            cfg["route"]["auto_detect_interface"]=True
+            del cfg["inbounds"][0]["strict_route"]
+            self.assertEqual(json.loads((out/"android.json").read_text()),cfg)
+            self.assertEqual(decode([m.static_frame("SBM-vless",cfg)])[1],cfg)
+            html=(out/"scan.html").read_text(encoding="utf8")
+            self.assertIn("Android QRS",html)
+            self.assertIn((out/"node.txt").read_text(),html.replace("&amp;","&"))
+            self.assertIn((out/"remote.txt").read_text(),html.replace("&amp;","&"))
+            for f,v in before.items():
+                if f.name in ("android.json","scan.html"):
+                    self.assertEqual((d/(f.name+".previous")).read_bytes(),v)
+                else:
+                    self.assertEqual(f.read_bytes(),v)
+
     def test_bundle(self):
         with tempfile.TemporaryDirectory() as t:
             d=Path(t)

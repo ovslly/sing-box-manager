@@ -9,9 +9,19 @@ case "$ID:$VERSION_ID" in
     *) echo '仅面向 Ubuntu 20.04 / 22.04 / 24.04 / 26.04 LTS 及 Debian 12 / 13'; exit 1;;
 esac
 echo "系统 $PRETTY_NAME，CPU $(uname -m)"
+install_sb() {
+    if [[ -L /usr/local/bin/sb && $(readlink /usr/local/bin/sb) == /usr/local/bin/sbm ]]; then
+        echo '管理命令：sb（普通用户执行 sudo sb）'
+    elif command -v sb >/dev/null 2>&1 || [[ -e /usr/local/bin/sb || -L /usr/local/bin/sb ]]; then
+        echo '已有其他 sb 命令，未覆盖。请继续使用 sudo sbm。'
+    else
+        ln -sT /usr/local/bin/sbm /usr/local/bin/sb
+        echo '管理命令：sb（普通用户执行 sudo sb）'
+    fi
+}
 if [[ -x /opt/sbm/sing-box && -f /opt/sbm/manager.py && -x /usr/local/bin/sbm && -d /etc/sbm ]]; then
-    echo '检测到原版 SBM。只更新管理菜单，保留节点、证书、核心和服务状态。'
-    if [[ ${1:-} != --update-menu ]]; then
+    echo '检测到原版 SBM。更新管理菜单和配置生成器，保留节点、证书、核心和服务状态。'
+    if [[ ${1:-} != --update-menu && ${1:-} != --update-android ]]; then
         [[ -t 0 ]] || { echo '更新菜单请使用 --update-menu'; exit 1; }
         read -rp '确认更新菜单？[y/N] ' reply
         [[ $reply == y || $reply == Y ]] || exit 0
@@ -19,24 +29,31 @@ if [[ -x /opt/sbm/sing-box && -f /opt/sbm/manager.py && -x /usr/local/bin/sbm &&
     (
         exec 9>>/etc/sbm/.lock
         flock -n 9 || { echo '请先退出其他窗口中的 sbm'; exit 1; }
-        for file in profilegen.py diagnose.py; do
-            cmp -s "$file" "/opt/sbm/$file" || { echo "本机 $file 与当前版本不一致，已停止";exit 1; }
-        done
+        cmp -s diagnose.py /opt/sbm/diagnose.py || { echo '本机 diagnose.py 与当前版本不一致，已停止';exit 1; }
+        # Only migrate the known stock generator. Never overwrite a local fork.
+        if ! cmp -s profilegen.py /opt/sbm/profilegen.py; then
+            old=698d4a401571ef1070b4cdefe84b4d90e192e63c7e173b1fff9259eae0e2d769
+            echo "$old  /opt/sbm/profilegen.py" | sha256sum --status -c - || { echo '本机生成器不是已知版本，已停止';exit 1; }
+        fi
         tmp=$(mktemp -d /opt/sbm/.menu.XXXXXXXX)
         trap 'rm -rf -- "$tmp"' EXIT
-        install -m644 manager.py "$tmp/manager.py"
-        /usr/bin/python3 -I -m py_compile "$tmp/manager.py"
-        if ! cmp -s "$tmp/manager.py" /opt/sbm/manager.py; then
-            cp -p /opt/sbm/manager.py "$tmp/previous"
-            mv -f "$tmp/previous" /opt/sbm/manager.py.previous
-            mv -f "$tmp/manager.py" /opt/sbm/manager.py
-        fi
+        install -m644 manager.py profilegen.py "$tmp/"
+        /usr/bin/python3 -I -m py_compile "$tmp/manager.py" "$tmp/profilegen.py"
+        for file in profilegen.py manager.py; do
+            if ! cmp -s "$tmp/$file" "/opt/sbm/$file"; then
+                cp -p "/opt/sbm/$file" "$tmp/previous"
+                mv -f "$tmp/previous" "/opt/sbm/$file.previous"
+                mv -f "$tmp/$file" "/opt/sbm/$file"
+            fi
+        done
     )
-    echo '菜单已更新。运行 sudo sbm 即可打开。'
+    install_sb
+    if [[ ${1:-} == --update-android ]]; then exec /usr/local/bin/sbm refresh-android; fi
+    echo '菜单已更新。已有节点可通过菜单 22 刷新安卓配置。'
     if [[ -t 0 && ${1:-} != --no-menu ]]; then exec /usr/local/bin/sbm; fi
     exit 0
 fi
-[[ ${1:-} != --update-menu ]] || { echo '未找到完整的 SBM 安装，请先检查原安装。';exit 1; }
+[[ ${1:-} != --update-menu && ${1:-} != --update-android ]] || { echo '未找到完整的 SBM 安装，请先检查原安装。';exit 1; }
 if [[ -r /proc/sys/net/ipv6/conf/all/disable_ipv6 ]] && [[ $(cat /proc/sys/net/ipv6/conf/all/disable_ipv6) == 1 ]]; then
     echo '当前系统关闭了 IPv6，本版要求双栈监听，已停止。'; exit 1
 fi
@@ -85,5 +102,6 @@ systemd-analyze verify "$unit"
 printf '%s\n' '#!/bin/sh' 'cd /opt/sbm && exec /usr/bin/python3 -E -s /opt/sbm/manager.py "$@"' >/usr/local/bin/sbm
 chmod 755 /usr/local/bin/sbm
 systemctl daemon-reload
-echo 'SBM 已安装。运行 sbm 选择单个协议。未修改防火墙与内核参数。'
+install_sb
+echo 'SBM 已安装。请在菜单选择单个协议。未修改防火墙与内核参数。'
 if [[ -t 0 && "$*" != "--no-menu" ]]; then /usr/local/bin/sbm; fi

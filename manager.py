@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Personal Linux manager. A generation is immutable except for explicit diagnostics."""
+"""Personal Linux manager. Refreshing client exports leaves the service untouched."""
 from pathlib import Path
 import argparse, fcntl, grp, json, os, shutil, socket, subprocess, sys, tempfile, time
 from urllib.parse import urlsplit
@@ -11,6 +11,7 @@ HERE=Path(__file__).resolve().parent
 BIN=HERE/"sing-box"
 CURRENT=ROOT/"current"
 HISTORY=ROOT/"versions"
+CLI="sb" if os.path.realpath(shutil.which("sb") or "/usr/local/bin/sb")=="/usr/local/bin/sbm" else "sbm"
 
 def run(*args,**kw):
     return subprocess.run(list(map(str,args)),check=True,**kw)
@@ -34,20 +35,59 @@ def generate(d,st,core=BIN):
         cfg=p.client(node,platform,st.get("split",True))
         dump(out/(platform+".json"),cfg)
         run(core,"check","-c",out/(platform+".json"),timeout=25)
-    android=json.loads((out/"android.json").read_text(encoding="utf8"))
-    codes={"Android QRS":p.frames("SBM-"+st["kind"],android)}
     if "pin" not in st or st["kind"]=="hysteria2":
         u=p.link(st)
         p.verify(st,u,node)
-        codes["通用节点（非官方安卓扫码）"]=[u]
         (out/"node.txt").write_text(u,encoding="utf8")
     else:
         print("该自签节点只导出完整配置，通用分享请使用受信证书。")
     if st.get("url"):
         link=p.remote(st["url"],"SBM-"+st["kind"])
-        codes["官方远程配置"]=[link]
         (out/"remote.txt").write_text(link,encoding="utf8")
-    (out/"scan.html").write_text(p.qrhtml(codes),encoding="utf8")
+    android=json.loads((out/"android.json").read_text(encoding="utf8"))
+    write_scan(out/"scan.html",out,st,android)
+
+def write_scan(path,out,st,android):
+    codes={"Android QRS":p.frames("SBM-"+st["kind"],android)}
+    for name,title in (("node.txt","通用节点（非官方安卓扫码）"),("remote.txt","官方远程配置")):
+        if (out/name).is_file():
+            codes[title]=[(out/name).read_text(encoding="utf8").strip()]
+    path.write_text(p.qrhtml(codes),encoding="utf8")
+
+def refresh_android():
+    """Run under the manager lock. Keep custom rules and credentials intact."""
+    st=state()
+    out=CURRENT/"export"
+    cfg=json.loads((out/"android.json").read_text(encoding="utf8"))
+    route=cfg.get("route")
+    p.valid(isinstance(route,dict) and any(i.get("type")=="tun" for i in cfg.get("inbounds",[])),
+            "未找到安卓 TUN 路由，保留原配置")
+    tunnels=[i for i in cfg["inbounds"] if i.get("type")=="tun"]
+    if route.get("auto_detect_interface") is not True or any("strict_route" in i for i in tunnels):
+        route["auto_detect_interface"]=True
+        for inbound in tunnels:
+            inbound.pop("strict_route",None)
+        with tempfile.TemporaryDirectory(dir=out) as td:
+            tmp=Path(td)
+            dump(tmp/"android.json",cfg)
+            check(tmp/"android.json")
+            write_scan(tmp/"scan.html",out,st,cfg)
+            for name in ("android.json","scan.html"):
+                shutil.copyfile(out/name,tmp/(name+".previous"))
+                os.replace(tmp/(name+".previous"),CURRENT/(name+".previous"))
+            # Publish JSON last so a retry also repairs an interrupted refresh.
+            os.replace(tmp/"scan.html",out/"scan.html")
+            try:
+                os.replace(tmp/"android.json",out/"android.json")
+            except BaseException:
+                os.replace(CURRENT/"scan.html.previous",out/"scan.html")
+                raise
+    else:
+        check(out/"android.json")
+    print("安卓配置已启用出口网卡自动检测。原节点和服务保持不变。")
+    print(f"请重新导入并选中新配置。运行 sudo {CLI} qr 扫码，或 sudo {CLI} qr-file 导出新静态码。")
+    if st.get("url"):
+        print("远程用户请先同步新版 android.json 到原托管地址，再用菜单 12 校验。")
 
 def service_ready(d):
     gid=grp.getgrnam("sbm").gr_gid
@@ -101,14 +141,14 @@ def show_links():
     else:
         print("当前节点没有通用链接，请用以下完整配置。")
     section("安卓完整配置")
-    print("直接扫码：sudo sbm qr  或菜单 20 → 1（无需远程配置）")
-    print("终端扫码卡住时：sudo sbm qr-file  导出静态二维码")
+    print(f"直接扫码：sudo {CLI} qr  或菜单 20 → 1（无需远程配置）")
+    print(f"终端扫码卡住时：sudo {CLI} qr-file  导出静态二维码")
     print("导入文件",out/"android.json")
     print("离线扫码",out/"scan.html")
     print("用 SFTP 下载 scan.html 到电脑打开，再用手机扫码。")
     if (out/"remote.txt").is_file():
         print("已设置远程配置，菜单 20 → 2 可校验并显示远程码。")
-    print("再次查看：sudo sbm link  或菜单 5")
+    print(f"再次查看：sudo {CLI} link  或菜单 5")
 
 def state():
     p.valid(CURRENT.is_symlink(),"还没有安装节点")
@@ -262,7 +302,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.5","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.1.6","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -272,7 +312,8 @@ def menu():
         print(" 状态  尚未配置节点")
     groups=[
         ("安装节点",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS"),(21,"自定义安装 · 地址、端口、域名、证书")]),
-        ("节点管理",[(5,"查看节点链接与安卓配置"),(20,"安卓离线扫码 / 远程码 / 节点码"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
+        ("官方安卓 sing-box",[(20,"扫码导入 / 静态码 / 连接测试"),(22,"刷新安卓配置（保留节点，不重启）"),(5,"查看节点链接与配置文件")]),
+        ("节点管理",[(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
         ("订阅管理",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
         ("工具管理",[(13,"检测 VPS 的 UDP 连通性"),(16,"BBR + FQ 管理"),(19,"校验本地配置")]),
         ("服务管理",[(14,"服务状态与日志"),(15,"回滚上一个节点版本"),(17,"停用服务"),(18,"启动服务"),(0,"退出")])]
@@ -303,15 +344,34 @@ def static_frame(name,cfg):
     import base64,struct
     # QR version 40-M fits 2331 bytes including base64 and the QRS header.
     frames=p.frames(name,cfg,chunk=1726)
-    p.valid(len(frames)==1,"配置超出静态码容量，请使用 sudo sbm qr 或导入 android.json。")
+    p.valid(len(frames)==1,f"配置超出静态码容量，请使用 sudo {CLI} qr 或导入 android.json。")
     raw=base64.b64decode(frames[0])
     size=struct.unpack_from("<I",raw,12)[0]
     return base64.b64encode(raw[:20+size]).decode("ascii")
 
-def qr_file():
+def android_payload(diagnostic=False):
     st=state()
     cfg=json.loads((CURRENT/"export/android.json").read_text(encoding="utf8"))
-    value=static_frame("SBM-"+st["kind"],cfg)
+    if not diagnostic:
+        return "SBM-"+st["kind"],cfg
+    nodes=[o for o in cfg.get("outbounds",[]) if o.get("tag")=="proxy" and o.get("type")==st["kind"]]
+    p.valid(len(nodes)==1,"无法识别当前节点，未导出测试码")
+    test=p.client(nodes[0],"android",split=False)
+    return "SBM-TEST-"+st["kind"],test
+
+def checked_payload(diagnostic):
+    name,cfg=android_payload(diagnostic)
+    if diagnostic:
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"test.json"
+            dump(path,cfg)
+            check(path)
+        print("仅供排查：TEST 不下载分流规则，国内公网流量也会走节点。测完请切回原配置。")
+    return name,cfg
+
+def qr_file(diagnostic=False):
+    name,cfg=checked_payload(diagnostic)
+    value=static_frame(name,cfg)
     grid=p.matrix(value)
     size=len(grid)
     path="".join(f"M{x} {y}h1v1h-1z" for y,row in enumerate(grid) for x,v in enumerate(row) if v)
@@ -339,16 +399,15 @@ def terminal_frames(name,cfg,cols,rows):
         side=len(p.matrix("a"*(len(values[0])+8)))
         if side<cols and (side+1)//2+2<=rows:
             return values
-    raise ValueError("窗口太小，请放大 FinalShell 或使用 sudo sbm qr-file。")
+    raise ValueError(f"窗口太小，请放大 FinalShell 或使用 sudo {CLI} qr-file。")
 
-def android_qrs():
+def android_qrs(diagnostic=False):
     import select
-    st=state()
     p.valid(sys.stdin.isatty() and sys.stdout.isatty() and os.getenv("TERM")!="dumb",
-            "请在交互终端运行 sudo sbm qr，或使用菜单 5 的 scan.html。")
-    cfg=json.loads((CURRENT/"export/android.json").read_text(encoding="utf8"))
+            f"请在交互终端运行 sudo {CLI} qr，或使用菜单 5 的 scan.html。")
+    name,cfg=checked_payload(diagnostic)
     cols,rows=shutil.get_terminal_size()
-    values=terminal_frames("SBM-"+st["kind"],cfg,cols,rows)
+    values=terminal_frames(name,cfg,cols,rows)
     needed=len(values)
     width=len(p.matrix("a"*(len(values[0])+8)))
     values+=repair_frames(values)
@@ -370,6 +429,7 @@ def android_qrs():
                 lines=[""]*pad+lines+[""]*(height-pad-len(lines))
                 cache[i]="\n".join(left+"\033[30;107;38;2;0;0;0;48;2;255;255;255m"+line.center(width)+"\033[0m" for line in lines)
             kind="数据" if i<needed else "补帧"
+            if diagnostic:kind="TEST 全局 "+kind
             print(f"\033[H{kind} {i+1}/{len(values)}  回车退出\033[K\n"+cache[i],end="",flush=True)
             if select.select([sys.stdin],[],[],0.85)[0]:
                 sys.stdin.readline()
@@ -384,6 +444,8 @@ def qr_menu():
     print("2. 官方远程码（需已托管 HTTPS 配置）")
     print("3. 通用节点码（不适用于官方安卓扫码）")
     print("4. 导出安卓静态二维码（用电脑浏览器打开）")
+    print("5. 安卓 TEST 扫码（无远程规则，国内公网也走节点）")
+    print("6. 导出 TEST 静态码（仅用于排查）")
     choice=input("请选择 [回车选 1，0 返回] > ").strip()
     if choice=="0":return
     if choice in ("","1"):
@@ -392,9 +454,12 @@ def qr_menu():
     if choice=="4":
         qr_file()
         return
+    if choice in ("5","6"):
+        (android_qrs if choice=="5" else qr_file)(diagnostic=True)
+        return
     p.valid(choice in ("2","3"),"无效选项")
     if choice=="2":
-        p.valid(st.get("url"),"没有绑定 HTTPS 配置。安卓导入请选择 1，或运行 sudo sbm qr。")
+        p.valid(st.get("url"),f"没有绑定 HTTPS 配置。安卓导入请选择 1，或运行 sudo {CLI} qr。")
         audit_url()
     f=CURRENT/"export"/("remote.txt" if choice=="2" else "node.txt")
     p.valid(f.exists(),"缺少此链接，请选择 1 导入完整配置。")
@@ -429,22 +494,29 @@ def dispatch(key):
         for f in (CURRENT/"export").glob("*.json"):check(f)
         print("内核检查通过")
     elif key=="20":qr_menu()
+    elif key=="22":refresh_android()
     else:p.valid(key=="0","无效菜单项")
 
 def main():
+    if sys.argv[1:] in (["help"],["--help"],["-h"]):
+        print(f"sudo {CLI}                  打开菜单")
+        print(f"sudo {CLI} qr | qr-file     安卓扫码或导出静态码")
+        print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
+        print(f"sudo {CLI} refresh-android  刷新安卓配置，保留原节点")
+        print(f"sudo {CLI} check            校验当前服务端和客户端配置")
+        print(f"sudo {CLI} link             查看节点链接（含凭据）")
+        return
     p.valid(os.geteuid()==0,"请以 root 运行")
     os.umask(0o077)
     HISTORY.mkdir(parents=True,exist_ok=True)
     lock=(ROOT/".lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    if sys.argv[1:]==["qr-file"]:
-        qr_file()
-        return
-    if sys.argv[1:]==["qr"]:
-        android_qrs()
-        return
-    if sys.argv[1:]==["link"]:
-        show_links()
+    if sys.argv[1:]:
+        commands={"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
+                  "qr":android_qrs,"qr-file":qr_file,"qr-test":lambda:android_qrs(True),
+                  "qr-test-file":lambda:qr_file(True)}
+        p.valid(len(sys.argv)==2 and sys.argv[1] in commands,f"无效命令，请运行 {CLI} help")
+        commands[sys.argv[1]]()
         return
     interactive=sys.stdin.isatty()
     while True:
