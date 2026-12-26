@@ -7,7 +7,58 @@ if os.name=="nt":
 import manager as m
 import profilegen as p
 from test_operations import Maintenance
+from test_menu import Menu
 class Release(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"),"Linux PTYs")
+    def test_zmodem_roundtrip(self):
+        # Use real pseudo terminals with a clean receiver and synthetic data only.
+        import pty,select,tty,time
+        with tempfile.TemporaryDirectory() as td,contextlib.ExitStack() as stack:
+            work=Path(td)
+            tools=Path("/usr/bin")
+            if not all((tools/x).is_file() for x in ("rz","sz")):
+                if os.environ.get("GITHUB_ACTIONS")!="true":
+                    self.skipTest("optional lrzsz package unavailable")
+                # No host installation. Use the runner's configured Ubuntu package index.
+                subprocess.run(["apt-get","download","lrzsz"],cwd=work,timeout=60,check=True)
+                deb,=work.glob("lrzsz*.deb")
+                subprocess.run(["dpkg-deb","-x",deb,work],timeout=15,check=True)
+                tools=work/"usr/bin"
+            recv=work/"received"
+            recv.mkdir()
+            src=work/"sbm-sfa-demo.json"
+            src.write_bytes(b'{"test":"'+b'0123456789'*600+b'"}\n')
+            def endpoint(argv,cwd):
+                master,slave=pty.openpty()
+                stack.callback(os.close,master)
+                stack.callback(os.close,slave)
+                tty.setraw(slave)
+                proc=stack.enter_context(subprocess.Popen(argv,stdin=slave,stdout=slave,cwd=cwd))
+                stack.callback(proc.kill)
+                return master,proc
+            rx,receiver=endpoint([tools/"rz","-b","-q"],recv)
+            sender_code="""import sys,subprocess,termios
+from pathlib import Path
+import manager as m
+def run(program,*args,**kw):
+    assert program=='/usr/bin/sz'
+    subprocess.run([sys.argv[1],*args],check=True,**kw)
+m.run=run
+before=termios.tcgetattr(0)
+m.transmit_sz(Path(sys.argv[2]))
+assert termios.tcgetattr(0)==before
+"""
+            tx,sender=endpoint([sys.executable,"-c",sender_code,tools/"sz",src],Path(__file__).resolve().parent)
+            end=time.monotonic()+18
+            while sender.poll() is None or receiver.poll() is None:
+                self.assertLess(time.monotonic(),end,"ZMODEM timeout")
+                for fd in select.select([rx,tx],[],[],0.1)[0]:
+                    data=os.read(fd,4096)
+                    dest=tx if fd==rx else rx
+                    while data:data=data[os.write(dest,data):]
+            self.assertEqual((sender.returncode,receiver.returncode),(0,0))
+            self.assertEqual((recv/src.name).read_bytes(),src.read_bytes())
+
     def test_bootstrap(self):
         import tarfile
         base=Path(__file__).resolve().parent
@@ -151,7 +202,7 @@ class Release(unittest.TestCase):
     def test_ipv4_menu(self):
         for choice,func in (("7","android_qrs"),("8","qr_file")):
             with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value=choice),patch.object(m,func) as show:
-                m.dispatch("20")
+                m.qr_menu()
                 show.assert_called_once_with("ipv4")
 
     def test_ipv4_rejects_incompatible_export(self):

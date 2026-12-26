@@ -168,14 +168,14 @@ def show_links():
     else:
         print("当前节点没有通用链接，请用以下完整配置。")
     section("安卓完整配置")
-    print(f"SSH 静态扫码  sudo {CLI} qr  或菜单 20 → 1（二维码含凭据）")
+    print(f"SSH 自动扫码  sudo {CLI} qr  或菜单 20（二维码含凭据）")
     print(f"小窗口可用 sudo {CLI} qr-anim 切换多帧轮播")
     print("导入文件",out/"android.json")
-    print(f"下载到电脑桌面  sudo {CLI} file  或菜单 23")
+    print(f"FinalShell 直传  sudo {CLI} file  或菜单 23")
     print("离线扫码",out/"scan.html")
     print("如需浏览器备用方案，可用 SFTP 下载 scan.html。")
     if (out/"remote.txt").is_file():
-        print("已设置远程配置，菜单 20 → 2 可校验并显示远程码。")
+        print(f"已设置远程配置，运行 sudo {CLI} qr-more 选 2 可校验并显示远程码。")
     print(f"再次查看：sudo {CLI} link  或菜单 5")
 
 def state():
@@ -344,7 +344,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.2.0","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.2.1","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -357,7 +357,7 @@ def menu():
         ("节点管理",[(5,"查看节点链接与配置文件"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
         ("远程配置",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
         ("服务与诊断",[(13,"检测 VPS 的 UDP 连通性"),(14,"服务状态与日志"),(15,"回滚上一个节点"),(16,"BBR + FQ 管理"),(17,"停用服务"),(18,"启动服务"),(19,"校验本地配置")]),
-        ("官方安卓 sing-box 与自定义安装",[(20,"SSH 静态扫码 / 多帧码 / 测试配置"),(21,"自定义安装 · 地址、端口、证书"),(22,"刷新安卓配置（保留节点，不重启）"),(23,"下载安卓 JSON 到电脑桌面")]),
+        ("官方安卓 sing-box 与自定义安装",[(20,"安卓直接扫码（自动适配窗口，A + 回车更多）"),(21,"自定义安装 · 地址、端口、证书"),(22,"刷新安卓配置（保留节点，不重启）"),(23,"FinalShell 直传安卓 JSON 到电脑")]),
         ("版本与维护",[(24,"备份程序和配置"),(25,"从 GitHub 更新管理脚本"),(26,"升级官方核心（版本与 SHA256）"),(27,"回退上次程序或核心升级"),(28,"卸载 SBM（保留配置和备份）"),(0,"退出")])]
     for title,items in groups:
         section(title)
@@ -461,12 +461,13 @@ def qr_file(diagnostic=False):
     print("用 SFTP 下载到电脑，浏览器打开并缩放至完整显示。扫码后删除两端副本。")
 
 def terminal_frames(name,cfg,cols,rows):
-    for chunk in (84,66,42,24,16):
+    for chunk in (400,300,220,160,110,84,66,42,24,16,8):
+        if chunk>84 and (rows<=40 or cols<78):continue
         values=p.frames(name,cfg,chunk=chunk)
         side=len(p.matrix("a"*(len(values[0])+8)))
         if side<cols and (side+1)//2+2<=rows:
             return values
-    raise ValueError(f"窗口太小，请放大 FinalShell 或使用 sudo {CLI} qr-file。")
+    raise ValueError(f"窗口太小，请放大 FinalShell 或使用菜单 23 直传 JSON。")
 
 def static_grids(name,cfg):
     """Prefer normal ECC. Fall back to QR-L only if it saves terminal space."""
@@ -486,10 +487,13 @@ def static_grids(name,cfg):
         grids.append(grid)
     return grids
 
-def terminal_static(name,cfg):
-    """One local QRS frame. Return False only on explicit multi-frame selection."""
+def terminal_static(name,cfg,*,auto=False):
+    """Return False to use smaller frames, or a to open the QR options."""
     import select
     grids=static_grids(name,cfg)
+    def fits(g,cols,rows):return len(g)<cols and (len(g)+1)//2+2<=rows
+    if auto and not any(fits(g,*shutil.get_terminal_size()) for g in grids):
+        return False
     previous=None
     print("\033[?1049h\033[?25l",end="",flush=True)
     try:
@@ -497,17 +501,18 @@ def terminal_static(name,cfg):
             cols,rows=shutil.get_terminal_size()
             if previous!=(cols,rows):
                 previous=cols,rows
-                grid=next((g for g in grids if len(g)<cols and (len(g)+1)//2+2<=rows),None)
+                grid=next((g for g in grids if fits(g,cols,rows)),None)
                 if grid:
                     lines=qr_lines(grid)
                     left=" "*((cols-len(grid))//2)
                     white="\033[30;107;38;2;0;0;0;48;2;255;255;255m"
                     body="\r\n".join(left+white+line+"\033[0m" for line in lines)
-                    title=f"SSH  {name}  |  回车退出  |  M + 回车切换多帧"
+                    title=f"SSH  {name}  |  回车退出  |  M 多帧  A 更多"
                     # Leave the bottom row blank and the input cursor above the code.
-                    if cols<80:title="SSH  Enter: exit  M: multi"
+                    if cols<80:title="SSH Enter:exit M:multi A:more"
                     screen=title+"\r\n"+body+"\033[H"
                 else:
+                    if auto:return False
                     if grids:
                         n=len(grids[-1])
                         screen=(f"当前 {cols} 列 × {rows} 行，静态码需要至少 {n+1} 列 × {(n+1)//2+2} 行。\r\n"
@@ -517,17 +522,21 @@ def terminal_static(name,cfg):
                     screen+="\r\nM + 回车切换多帧，直接回车退出。"
                 print("\033[2J\033[H"+screen,end="",flush=True)
             if select.select([sys.stdin],[],[],0.4)[0]:
-                return sys.stdin.readline().strip().lower()!="m"
+                key=sys.stdin.readline().strip().lower()
+                return "a" if key=="a" else key!="m"
     finally:
         print("\033[0m\033[?25h\033[?1049l",end="",flush=True)
 
-def android_qrs(diagnostic=False,*,animated=False):
+def android_qrs(diagnostic=False,*,animated=False,auto=False):
     import select
     p.valid(sys.stdin.isatty() and sys.stdout.isatty() and os.getenv("TERM")!="dumb",
             f"请在交互终端运行 sudo {CLI} qr，或使用菜单 5 的 scan.html。")
     name,cfg=checked_payload(diagnostic)
-    if not animated and terminal_static(name,cfg):
-        return
+    print("正在生成安卓配置码，请用官方 sing-box 扫码。",flush=True)
+    if not animated:
+        result=terminal_static(name,cfg,auto=auto)
+        if result=="a":return "a"
+        if result:return
     cols,rows=shutil.get_terminal_size()
     values=terminal_frames(name,cfg,cols,rows)
     needed=len(values)
@@ -553,13 +562,18 @@ def android_qrs(diagnostic=False,*,animated=False):
             kind="数据" if i<needed else "补帧"
             if diagnostic=="ipv4":kind="IPv4 "+kind
             elif diagnostic:kind="TEST 全局 "+kind
-            print(f"\033[H{kind} {i+1}/{len(values)}  回车退出\033[K\n"+cache[i],end="",flush=True)
+            title=f"{kind} {i+1}/{len(values)}  回车退出  A 更多"
+            if cols<55:title=f"{i+1}/{len(values)} Enter:exit A:more"
+            print("\033[H"+title+"\033[K\n"+cache[i],end="",flush=True)
             if select.select([sys.stdin],[],[],0.85)[0]:
-                sys.stdin.readline()
+                if sys.stdin.readline().strip().lower()=="a":return "a"
                 break
             i=(i+1)%len(values)
     finally:
         print("\033[0m\033[?25h\033[?1049l",end="",flush=True)
+
+def auto_qr():
+    if android_qrs(auto=True)=="a":qr_menu()
 
 def qr_menu():
     st=state()
@@ -608,12 +622,58 @@ def scp_command(user,host,port,path):
     return (f"scp -P {port} '{user}@{host}:{path.as_posix()}' "
             f"(Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '{path.name}')")
 
-def desktop_file():
-    import pwd,select
-    p.valid(sys.stdin.isatty(),"请在交互 SSH 终端中运行")
+def ensure_sz():
+    if os.access("/usr/bin/sz",os.X_OK):
+        return True
+    answer=input("FinalShell 直传需要 lrzsz。回车安装，输入 n 使用手动下载 > ").strip().lower()
+    if answer not in ("","y","yes"):
+        return False
+    run("/usr/bin/apt-get","install","-y","--no-install-recommends","lrzsz",
+        env=dict(os.environ,DEBIAN_FRONTEND="noninteractive"),timeout=120)
+    return os.access("/usr/bin/sz",os.X_OK)
+
+def transmit_sz(path):
+    import termios
+    fd=sys.stdin.fileno()
+    saved=termios.tcgetattr(fd)
+    try:
+        # Keep ZMODEM on the SSH PTY. Never send an absolute server path.
+        run("/usr/bin/sz","-b","-e",path.name,cwd=str(path.parent),timeout=45)
+    finally:
+        termios.tcsetattr(fd,termios.TCSANOW,saved)
+
+def send_zmodem(src):
+    print("准备通过当前 SSH 会话发送安卓 JSON。文件含凭据，请勿分享。",flush=True)
+    try:
+        if not ensure_sz():
+            return False
+        # No SFTP access is needed here. Only expose a user-readable copy on fallback.
+        with tempfile.TemporaryDirectory(prefix="sbm-send-") as d:
+            path=Path(d)/("sbm-sfa-"+secrets.token_hex(4)+".json")
+            with path.open("xb") as f:
+                path.chmod(0o600)
+                f.write(src.read_bytes())
+            print("请在 FinalShell 接收",path.name,"，等待最多 45 秒。",flush=True)
+            transmit_sz(path)
+            print("发送结束，请在 FinalShell 下载记录或本机 fsdownload 目录查找",path.name)
+            print(f"如果没有收到，运行 sudo {CLI} scp 手动下载。导入后删除电脑副本。")
+            return True
+    except (OSError,subprocess.SubprocessError) as exc:
+        print("直传未完成，改用手动下载。",exc)
+        return False
+
+def desktop_file(*,manual=False):
+    p.valid(sys.stdin.isatty() and sys.stdout.isatty(),"请在交互 SSH 终端中运行")
     st=state()
     src=CURRENT/"export/android.json"
     check(src)
+    if not manual and send_zmodem(src):
+        return
+    manual_file(src,st)
+
+def manual_file(src,st):
+    import pwd,select
+    print("手动下载模式。在 FinalShell 下方文件面板打开 /tmp，刷新后右键下载临时文件。")
     owner=int(os.environ.get("SUDO_UID",os.getuid()))
     user=pwd.getpwuid(owner).pw_name
     fields=os.environ.get("SSH_CONNECTION","").split()
@@ -673,7 +733,7 @@ def dispatch(key):
         state();check(CURRENT/"service/server.json")
         for f in (CURRENT/"export").glob("*.json"):check(f)
         print("内核检查通过")
-    elif key=="20":qr_menu()
+    elif key=="20":auto_qr()
     elif key=="22":refresh_android()
     elif key=="23":desktop_file()
     elif key in MAINTENANCE:maintenance(MAINTENANCE[key])
@@ -682,13 +742,15 @@ def dispatch(key):
 def main():
     if sys.argv[1:] in (["help"],["--help"],["-h"]):
         print(f"sudo {CLI}                  打开菜单")
-        print(f"sudo {CLI} qr               在 SSH 中显示安卓单张静态码")
+        print(f"sudo {CLI} qr               自动显示单张或多帧配置码")
+        print(f"sudo {CLI} qr-more          更多二维码选项（含强制单张）")
         print(f"sudo {CLI} qr-anim          小窗口多帧轮播")
         print(f"sudo {CLI} qr-file          另存静态码为 SVG 文件")
         print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
         print(f"sudo {CLI} qr4 | qr4-file   安卓 IPv4 测试，保留当前分流")
         print(f"sudo {CLI} refresh-android  刷新安卓配置，保留原节点")
-        print(f"sudo {CLI} file             临时导出安卓 JSON，显示桌面下载命令")
+        print(f"sudo {CLI} file | sz        FinalShell 直传安卓 JSON")
+        print(f"sudo {CLI} scp              手动下载指引（SFTP / SCP）")
         print(f"sudo {CLI} backup | update | core | revert | uninstall")
         print(f"sudo {CLI} check            校验当前服务端和客户端配置")
         print(f"sudo {CLI} link             查看节点链接（含凭据）")
@@ -702,8 +764,8 @@ def main():
         if sys.argv[1] in MAINTENANCE.values():
             maintenance(*sys.argv[1:])
             return
-        commands={"file":desktop_file,"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
-                  "qr":android_qrs,"qr-anim":lambda:android_qrs(animated=True),
+        commands={"file":desktop_file,"sz":desktop_file,"scp":lambda:desktop_file(manual=True),"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
+                  "qr":auto_qr,"qr-more":qr_menu,"qr-anim":lambda:android_qrs(animated=True),
                   "qr-file":qr_file,"qr-test":lambda:android_qrs(True),
                   "qr-test-file":lambda:qr_file(True),
                   "qr4":lambda:android_qrs("ipv4"),"qr4-file":lambda:qr_file("ipv4")}

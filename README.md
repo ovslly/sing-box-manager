@@ -1,4 +1,4 @@
-# sing-box-manager 0.2.0 · Ubuntu 个人测试版
+# sing-box-manager 0.2.1 · Ubuntu 个人测试版
 
 使用官方 sing-box 1.14.11，优先支持官方 Android 客户端（SFA）。一次只启用一个协议和一个账户。VLESS + REALITY、Hysteria2、TUIC、AnyTLS 分开安装。选择新协议会更换凭据。已有节点升级请使用下面的刷新命令，保留当前节点和端口。
 
@@ -20,17 +20,23 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main
 - 已有节点需要启用新版安卓模板时，执行下方「已安装 SBM，更新安卓配置」命令，再用 `sudo sb file` 下载 JSON，或用 `sudo sb qr` 从 SSH 直接扫码。
 - 若另一套脚本已占用 `sb`，全程用 `sudo sbm`。本脚本不接管其他工具的服务或配置，不需要同时安装两套程序。
 
+## FinalShell 直接下载
+
+选择 **23**，或执行 `sudo sb sz`。首次缺少 `lrzsz` 时按回车安装，输入 n 可改为手动下载。脚本通过当前 SSH 会话发送 `sbm-sfa-随机值.json`，请在 FinalShell 的下载记录中查看实际保存位置，通常在本机桌面的 `fsdownload` 文件夹。无需填写 SSH 端口或启动 HTTP 服务。官方安卓客户端选择从本地文件导入。
+
+终端须支持 ZMODEM。如 45 秒内未完成，脚本会改为显示手动下载路径。若终端提示发送结束但本机找不到文件，运行 `sudo sb scp`。JSON 含节点凭据，避免保存到同步目录，导入后删除不需要的副本。
+
 ## SSH 直接扫码
 
-已有节点时，执行 `sudo sb qr` 或选择 **20 → 1**。在 FinalShell 里显示一张静止的完整配置码，用官方安卓 sing-box 内置扫码器导入。无需浏览器、下载、域名或开放新端口。若 `sb` 已被其他脚本占用，使用 `sudo sbm qr`。
+已有节点时，执行 `sudo sb qr` 或选择 **20**。窗口足够时在 FinalShell 里显示一张静止的完整配置码，小窗口自动切换为多帧码，用官方安卓 sing-box 内置扫码器导入。无需浏览器、下载、域名或开放新端口。若 `sb` 已被其他脚本占用，使用 `sudo sbm qr`。
 
-旧版本退出菜单后执行下面的命令，只更新管理程序，保留现有节点、原配置和服务状态。更新后在菜单选 20 → 1。
+旧版本退出菜单后执行下面的命令，只更新管理程序，保留现有节点、原配置和服务状态。更新后在菜单选 20。
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh) --update-menu
 ```
 
-如果终端提示尺寸不足，最大化窗口并调小终端字体。脚本会自动检测新尺寸。扫码完成后按回车退出。若屏幕放不下，输入 `m` 再按回车切换到多帧。二维码含凭据，请避免录屏、截屏和会话记录。
+扫码完成后按回车退出。想固定使用单张码时，运行 `sudo sb qr-more` 选 1，最大化窗口并缩小字号，脚本会自动检测所需大小。自动扫码界面输入 `a` 再按回车也能打开更多选项。二维码含凭据，请避免录屏、截屏和会话记录。
 
 ## 安卓偶发离线，保留原配置做对照
 
@@ -54,9 +60,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main
 
 **已导入手机的本地配置不会自动改变。** 请运行 `sudo sb qr` 重新扫码，或运行 `sudo sb qr-file` 获取新的静态码，导入后选中新配置。远程配置用户还需同步托管文件。保留旧配置直到验证通过。菜单 15 会回退整个节点，切回历史节点后若是旧导出，可用菜单 22 再刷新。
 
-## 下载 JSON 到桌面
+## 手动下载备用方式
 
-菜单 23 或 `sudo sbm file` 从当前导出生成仅 SSH 用户可读写的临时 JSON。保持终端打开，在 FinalShell 的文件面板下载屏幕显示的 /tmp 路径，或复制生成的 scp 命令到本机 PowerShell。请核对 SSH 用户、主机和 SSH 端口，尤其在 NAT、跳板机或 sudo 登录环境下。导入手机时选本地文件。下载完成后按回车清理临时副本，等待上限 10 分钟。会话异常中断后请检查副本并及时删除。桌面若有云同步，请改到私有目录。
+`sudo sb scp` 从当前导出生成仅 SSH 用户可读写的临时 JSON。保持终端打开，在 FinalShell 的文件面板下载屏幕显示的 /tmp 路径，或复制生成的 scp 命令到本机 PowerShell。请核对 SSH 用户、主机和 SSH 端口，尤其在 NAT、跳板机或 sudo 登录环境下。导入手机时选本地文件。下载完成后按回车清理临时副本，等待上限 10 分钟。会话异常中断后请检查副本并及时删除。桌面若有云同步，请改到私有目录。
 
 ## 常用命令
 
@@ -65,17 +71,19 @@ root 输入 `sb`，普通用户输入 `sudo sb`。旧命令 `sbm` 保留。若�
 | 命令 | 菜单 | 用途 |
 | --- | --- | --- |
 | `sb help` | — | 查看命令 |
-| `sudo sb qr` | 20 → 1 | SSH 单张静态码，导入当前安卓完整配置 |
-| `sudo sb qr-anim` | 20 → 9 | 小窗口备用多帧码 |
-| `sudo sb qr-file` | 20 → 4 | 导出一张本地 SVG，供电脑浏览器打开 |
-| `sudo sb qr4` | 20 → 7 | 安卓 IPv4 测试码，保留当前分流 |
-| `sudo sb qr4-file` | 20 → 8 | 导出 IPv4 测试静态码 |
-| `sudo sb qr-test` | 20 → 5 | 临时全局测试码，不下载远程规则 |
-| `sudo sb qr-test-file` | 20 → 6 | 临时全局测试静态码 |
+| `sudo sb qr` | 20 | 自动选择单张或多帧，导入当前安卓完整配置 |
+| `sudo sb qr-more` | 20 → A | 更多二维码选项，选 1 强制单张 |
+| `sudo sb qr-anim` | 20 → A → 9 | 小窗口备用多帧码 |
+| `sudo sb qr-file` | 20 → A → 4 | 导出一张本地 SVG，供电脑浏览器打开 |
+| `sudo sb qr4` | 20 → A → 7 | 安卓 IPv4 测试码，保留当前分流 |
+| `sudo sb qr4-file` | 20 → A → 8 | 导出 IPv4 测试静态码 |
+| `sudo sb qr-test` | 20 → A → 5 | 临时全局测试码，不下载远程规则 |
+| `sudo sb qr-test-file` | 20 → A → 6 | 临时全局测试静态码 |
 | `sudo sb refresh-android` | 22 | 更新当前安卓导出，复用原节点 |
 | `sudo sb link` | 5 | 显示通用分享链接和文件位置，含敏感凭据 |
 | `sudo sb check` | 19 | 校验服务端和本地客户端配置 |
-| `sudo sb file` | 23 | 显示 Windows 桌面下载命令和 SFTP 路径 |
+| `sudo sb file` 或 `sudo sb sz` | 23 | FinalShell 直传安卓 JSON |
+| `sudo sb scp` | 直传失败时 | 显示 Windows 桌面下载命令和 SFTP 路径 |
 | `sudo sb backup` | 24 | 备份程序和节点 |
 | `sudo sb update` | 25 | 从 GitHub 更新管理脚本 |
 | `sudo sb core` | 26 | 按版本和 SHA256 更新核心 |
@@ -98,7 +106,7 @@ root 输入 `sb`，普通用户输入 `sudo sb`。旧命令 `sbm` 保留。若�
 
 ## 官方安卓客户端扫码
 
-使用等宽字体，关闭透明效果和背景图。扫描时让整个二维码和白边入镜。扫码器若已在收集另一组多帧码，请退出扫描界面再打开。
+以下数字为 `sudo sb qr-more` 中的选项。使用等宽字体，关闭透明效果和背景图。扫描时让整个二维码和白边入镜。扫码器若已在收集另一组多帧码，请退出扫描界面再打开。
 
 - 1（默认）将当前 `android.json` 压缩为单帧 QRS，直接显示在终端，保留原分流。按窗口大小选择标准纠错或更紧凑的编码。需要的行列数由配置实际大小决定。5 和 7 也使用相同的显示方式。
 - 9 或 `sudo sb qr-anim` 直接轮播多帧。单码放不下、终端字体过小或手机难以识别密集码时可使用。
@@ -123,14 +131,14 @@ sudo sb link
 2. 菜单 2 选择 HY2，3 为 TUIC，均用 UDP。菜单 4 为 AnyTLS，使用 TCP。快速安装自动生成自签证书。菜单 21 支持已有受信证书链和无口令私钥，要求精确域名 SAN。留空则生成 365 天自签证书，官方 JSON 内嵌信任证书。系统不会自动续签，菜单 10 在到期前更换，更换自签证书需重新导入。请自行在云安全组和 UFW 仅放行所选端口对应的协议，保留 SSH 访问。不要重用已被占用的端口。
 3. 服务启用后用 `sudo sb qr` 扫码。客户端不支持 QRS 时可安全传输 `android.json` 到手机本地导入。电脑和 Apple 端分别使用 `desktop.json`、`apple.json`。首次使用国内分流时仍需联网拉取规则。
 4. node.txt 和通用节点码供兼容该 URI 的程序使用。原生链接不携带分流。自签 HY2 使用 pinSHA256，目标客户端必须正确执行指纹校验。TUIC 和 AnyTLS 自签证书缺少统一可验证的分享字段，因此仅输出完整配置；需通用链接请选择受信证书。未开启 insecure。
-5. 普通 sing-box:// 远程码只在绑定实际可用的 HTTPS 地址后生成。先把该版本的 android.json 放在你自己控制、带独立高熵访问凭证的 HTTPS 地址，禁用目录列表和地址日志。用菜单 11 绑定、12 校验、20 → 2 显示终端码。未实现托管服务或自动上传。每次变更后同步文件并再次校验，撤销链接要在托管端完成。不要把配置放入 GitHub。
+5. 普通 sing-box:// 远程码只在绑定实际可用的 HTTPS 地址后生成。先把该版本的 android.json 放在你自己控制、带独立高熵访问凭证的 HTTPS 地址，禁用目录列表和地址日志。用菜单 11 绑定、12 校验、20 → A → 2 显示终端码。未实现托管服务或自动上传。每次变更后同步文件并再次校验，撤销链接要在托管端完成。不要把配置放入 GitHub。
 6. 如果普通用户无法访问 root 导出目录，请通过受控的管理员通道取回需要的单个文件，不要开放整个目录。scan.html、所有二维码、备份和订阅地址都按密码保管。
 
 ## 分流和实际诊断
 
-菜单 9 切换分流与全局，局域网保留直连。安卓分流依次处理私网、通信应用、Telegram、国内域名，随后对仍需解析的域名执行 resolve，再按国内 IP 直连，其余走代理。保留 UDP 和 XUDP。中国大陆域名和 IP、Telegram 域名使用 SagerNet 规则，Telegram IP 沿用 MetaCubeX。规则集经节点下载，使用本地缓存。若首次拉取失败可用 20 → 5 隔离规则问题。
+菜单 9 切换分流与全局，局域网保留直连。安卓分流依次处理私网、通信应用、Telegram、国内域名，随后对仍需解析的域名执行 resolve，再按国内 IP 直连，其余走代理。保留 UDP 和 XUDP。中国大陆域名和 IP、Telegram 域名使用 SagerNet 规则，Telegram IP 沿用 MetaCubeX。规则集经节点下载，使用本地缓存。若首次拉取失败可用 20 → A → 5 隔离规则问题。
 
-安卓导出检测 VPS 的 IPv6 HTTPS 出口，先访问 api64.ipify.org，失败再试 ipv6.icanhazip.com。服务方可看到出口地址。检测到 IPv6 出口使用 `prefer_ipv4`，否则使用 `ipv4_only`。该策略同时用于 DNS 和路由解析。双栈 TUN 保留，测试码 20 → 7 才会移除 TUN 的 IPv6 地址。国内 DoH 用 223.5.5.5，远端 DoH 使用代理访问 1.1.1.1。可用 `sudo SB_V6=0 sbm refresh-android` 或 `sudo SB_V6=1 sbm refresh-android` 对本次导出指定策略。此设置不改变系统网络或 VPS 监听。
+安卓导出检测 VPS 的 IPv6 HTTPS 出口，先访问 api64.ipify.org，失败再试 ipv6.icanhazip.com。服务方可看到出口地址。检测到 IPv6 出口使用 `prefer_ipv4`，否则使用 `ipv4_only`。该策略同时用于 DNS 和路由解析。双栈 TUN 保留，测试码 20 → A → 7 才会移除 TUN 的 IPv6 地址。国内 DoH 用 223.5.5.5，远端 DoH 使用代理访问 1.1.1.1。可用 `sudo SB_V6=0 sbm refresh-android` 或 `sudo SB_V6=1 sbm refresh-android` 对本次导出指定策略。此设置不改变系统网络或 VPS 监听。
 
 - VPS 菜单 13 测本机直出至 stun.l.google.com UDP 19302。测试仅发送 3 个绑定请求，不记录公网地址。
 - 若要验证经过节点的传输，请在另一台电脑关闭已有 VPN，准备 Python、curl 和官方核心，运行 python diagnose.py --profile android.json --core /absolute/path/to/sing-box 。此测试临时创建仅回环监听的 HTTP 与 UDP 入口，访问 gstatic 和 Google STUN。它验证节点本身，绕过手机分流。公网测试会向上述服务发包，单个服务超时不能证明全部 UDP 被封。

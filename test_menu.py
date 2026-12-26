@@ -91,8 +91,56 @@ class Menu(unittest.TestCase):
                 self.assertEqual(show.call_count,int(tty))
     def test_android_default(self):
         with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value=""),patch.object(m,"android_qrs") as show:
-            m.dispatch("20")
+            m.qr_menu()
             show.assert_called_once()
+    def test_direct_qr(self):
+        with patch("builtins.input",side_effect=AssertionError),patch.object(m,"android_qrs") as show:
+            m.dispatch("20")
+            show.assert_called_once_with(auto=True)
+
+    def test_auto_small_screen(self):
+        import io,select
+        cfg={"data":os.urandom(700).hex()}
+        buf=io.StringIO()
+        with patch.dict(os.environ,TERM="xterm"),patch.object(m,"checked_payload",return_value=("SBM-vless",cfg)),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((80,24))),patch.object(select,"select",return_value=([1],[],[])),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True):
+            m.dispatch("20")
+        self.assertIn("▀",buf.getvalue())
+        self.assertIn("1/",buf.getvalue())
+        self.assertIn("\033[?1049l",buf.getvalue())
+
+    def test_send_or_manual(self):
+        import io
+        for sent in (True,False):
+            with tempfile.TemporaryDirectory() as d,patch.object(m,"CURRENT",Path(d)),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m,"check"),patch.object(sys.stdin,"isatty",return_value=True),patch.object(sys.stdout,"isatty",return_value=True),patch.object(m,"send_zmodem",return_value=sent) as send,patch.object(m,"manual_file") as manual:
+                src=Path(d)/"export/android.json"
+                src.parent.mkdir()
+                src.write_bytes(b'{"fixture":true}')
+                m.dispatch("23")
+                send.assert_called_once_with(src)
+                self.assertEqual(manual.call_count,int(not sent))
+                self.assertTrue(src.exists())
+
+    def test_sz_cleanup(self):
+        import io
+        for failure in (None,subprocess.TimeoutExpired("sz",45),subprocess.CalledProcessError(1,"sz"),KeyboardInterrupt()):
+            with tempfile.TemporaryDirectory() as d:
+                src=Path(d)/"android.json"
+                src.write_bytes(b'{"test":true}')
+                files=[]
+                def transmit(file):
+                    files.append(file)
+                    self.assertEqual(file.read_bytes(),src.read_bytes())
+                    self.assertNotEqual(file,src)
+                    if os.name=="posix":
+                        self.assertEqual(file.stat().st_mode&0o777,0o600)
+                    if failure:raise failure
+                with patch.object(m,"ensure_sz",return_value=True),patch.object(m,"transmit_sz",side_effect=transmit),contextlib.redirect_stdout(io.StringIO()):
+                    if isinstance(failure,KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):m.send_zmodem(src)
+                    else:self.assertEqual(m.send_zmodem(src),not failure)
+                self.assertFalse(files[0].exists())
+                self.assertTrue(src.exists())
+
     def test_refresh_menu(self):
         with patch.object(m,"refresh_android") as refresh:
             m.dispatch("22")
@@ -137,7 +185,7 @@ class Menu(unittest.TestCase):
         with self.assertRaises(ValueError):m.terminal_frames("test",{},30,15)
     def test_no_remote(self):
         with patch.object(m,"state",return_value={"kind":"vless"}),patch("builtins.input",return_value="2"),patch.object(m,"audit_url") as audit:
-            with self.assertRaisesRegex(ValueError,"HTTPS"):m.dispatch("20")
+            with self.assertRaisesRegex(ValueError,"HTTPS"):m.qr_menu()
             audit.assert_not_called()
     def test_static_screen(self):
         import io,select
@@ -182,7 +230,7 @@ class Menu(unittest.TestCase):
             (root/"export/android.json").write_text('{"test":true}')
             buf=io.StringIO()
             with patch.dict(os.environ,TERM="xterm"),patch.object(m,"CURRENT",root),patch.object(m,"state",return_value={"kind":"vless"}),patch.object(m.shutil,"get_terminal_size",return_value=os.terminal_size((90,36))),patch.object(select,"select",side_effect=[([],[],[]),([1],[],[])]),patch.object(sys,"stdin",io.StringIO("\n")),patch.object(sys.stdin,"isatty",return_value=True),contextlib.redirect_stdout(buf),patch.object(buf,"isatty",return_value=True),patch("builtins.input",return_value="9"):
-                m.dispatch("20")
+                m.qr_menu()
             self.assertEqual(buf.getvalue().count("\033[H"),2)
             self.assertIn("\033[?1049l",buf.getvalue())
     def test_recovery_cycle(self):
