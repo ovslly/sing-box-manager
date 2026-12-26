@@ -44,6 +44,19 @@ class Tests(unittest.TestCase):
                         self.assertTrue(any("org.telegram.messenger" in r.get("package_name",[])
                                             and r["outbound"]=="proxy" for r in route["rules"]))
 
+    def test_android_routes(self):
+        for strategy in ("prefer_ipv4","ipv4_only"):
+            cfg=p.client({"tag":"proxy"},"android",strategy=strategy)
+            self.assertEqual(cfg["dns"]["strategy"],strategy)
+            rules=cfg["route"]["rules"]
+            index=next(i for i,r in enumerate(rules) if r.get("action")=="resolve")
+            self.assertEqual(rules[index]["strategy"],strategy)
+            self.assertIn("geosite-cn",rules[index-1]["rule_set"])
+            self.assertIn("geoip-cn",rules[index+1]["rule_set"])
+            self.assertIn("org.telegram.messenger",next(r["package_name"] for r in rules[:index] if "package_name" in r))
+            for rs in cfg["route"]["rule_set"]:
+                if rs["tag"]!="geoip-telegram":self.assertIn("/SagerNet/",rs["url"])
+            self.assertEqual(cfg["inbounds"][0]["address"],["172.19.0.1/30","fdfe:dcba:9876::1/126"])
     def test_qrs(self):
         config={"text":os.urandom(3000).hex()}
         f=p.frames("测试",config)

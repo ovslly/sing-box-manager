@@ -1,6 +1,12 @@
-# sing-box-manager 0.1.8 · Ubuntu 个人测试版
+# sing-box-manager 0.2.0 · Ubuntu 个人测试版
 
-使用官方 sing-box 1.14.11，优先支持官方 Android 客户端（SFA）。一次只启用一个协议和一个账户。VLESS + REALITY、Hysteria2、TUIC、AnyTLS 分开安装。选择新协议会更换凭据。已有节点升级请使用下面的刷新命令，保留当前节点。
+使用官方 sing-box 1.14.11，优先支持官方 Android 客户端（SFA）。一次只启用一个协议和一个账户。VLESS + REALITY、Hysteria2、TUIC、AnyTLS 分开安装。选择新协议会更换凭据。已有节点升级请使用下面的刷新命令，保留当前节点和端口。
+
+## 本版变化
+
+- 新节点随机分配 20000–60000 的空闲端口。菜单从 1 到 28 顺序排列，0 退出。原有编号不变。
+- 已有节点需要启用新版安卓模板时，执行下方「已安装 SBM，更新安卓配置」命令，再用 `sudo sb file` 下载 JSON，或用 `sudo sb qr` 从 SSH 直接扫码。
+- 若另一套脚本已占用 `sb`，全程用 `sudo sbm`。本脚本不接管其他工具的服务或配置，不需要同时安装两套程序。
 
 ## SSH 直接扫码
 
@@ -32,9 +38,13 @@ IPv4 码从当前 `android.json` 副本生成，设置 [DNS 策略](https://sing
 d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh" --update-android
 ```
 
-更新菜单与生成器，校验后刷新当前版本的 `export/android.json` 和 `export/scan.html`。首次变更前将这两个文件备份到 `/etc/sbm/current/` 下的同名 `.previous` 文件。服务端、核心、节点凭据和分流规则保持原样，不重启服务。支持原版 0.1.5 和生成器、诊断程序相同的旧版。若本机文件不同，先检查差异，勿直接覆盖。
+支持 0.1.4–0.1.8 原版和带安装清单的 0.2.x。先核对安装文件，备份再升级。原节点、端口、系统服务和核心保持不变。刷新只迁移已识别的安卓分流模板，保留全局或分流选择以及原节点参数。检测到手工更改的路由或 DNS 时停止刷新。实际变更前把原 `android.json` 和 `scan.html` 保存为 `/etc/sbm/current/` 下的同名 `.previous` 文件。旧文件保留至下一次刷新发生变更。
 
 **已导入手机的本地配置不会自动改变。** 请运行 `sudo sb qr` 重新扫码，或运行 `sudo sb qr-file` 获取新的静态码，导入后选中新配置。远程配置用户还需同步托管文件。保留旧配置直到验证通过。菜单 15 会回退整个节点，切回历史节点后若是旧导出，可用菜单 22 再刷新。
+
+## 下载 JSON 到桌面
+
+菜单 23 或 `sudo sbm file` 从当前导出生成仅 SSH 用户可读写的临时 JSON。保持终端打开，在 FinalShell 的文件面板下载屏幕显示的 /tmp 路径，或复制生成的 scp 命令到本机 PowerShell。请核对 SSH 用户、主机和 SSH 端口，尤其在 NAT、跳板机或 sudo 登录环境下。导入手机时选本地文件。下载完成后按回车清理临时副本，等待上限 10 分钟。会话异常中断后请检查副本并及时删除。桌面若有云同步，请改到私有目录。
 
 ## 常用命令
 
@@ -53,6 +63,12 @@ root 输入 `sb`，普通用户输入 `sudo sb`。旧命令 `sbm` 保留。若�
 | `sudo sb refresh-android` | 22 | 更新当前安卓导出，复用原节点 |
 | `sudo sb link` | 5 | 显示通用分享链接和文件位置，含敏感凭据 |
 | `sudo sb check` | 19 | 校验服务端和本地客户端配置 |
+| `sudo sb file` | 23 | 显示 Windows 桌面下载命令和 SFTP 路径 |
+| `sudo sb backup` | 24 | 备份程序和节点 |
+| `sudo sb update` | 25 | 从 GitHub 更新管理脚本 |
+| `sudo sb core` | 26 | 按版本和 SHA256 更新核心 |
+| `sudo sb revert` | 27 | 回退上一次程序或核心升级 |
+| `sudo sb uninstall` | 28 | 备份并卸载，保留节点配置 |
 
 如果启动卡在下载规则，使用 TEST 码另存一份配置。它使用同一个节点，不改正式导出和服务器。**测试期间国内公网流量也走节点**，测完切回正式配置。扫码无需托管，但测试上网仍需节点可用。详见[客户端审查与排障](docs/CLIENT-AUDIT.md)。
 
@@ -64,12 +80,12 @@ root 输入 `sb`，普通用户输入 `sudo sb`。旧命令 `sbm` 保留。若�
 d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh"
 ```
 
-首次安装后选 1 进入无域名 REALITY。源码目录内运行 `sudo bash install.sh --no-menu` 只安装程序。安装器校验官方核心的 SHA256，建立低权限 sbm.service，默认不调整防火墙和内核参数。仅需更新管理程序时用 `sudo bash install.sh --update-menu`，程序备份在 `/opt/sbm/` 下，原安卓导出需另用菜单 22 刷新。
+首次安装后选 1 进入无域名 REALITY。源码目录内运行 `sudo bash install.sh --no-menu` 只安装程序。安装器校验官方核心的 SHA256，建立低权限 sbm.service，默认不调整防火墙和内核参数。仅需更新管理程序时用 `sudo bash install.sh --update-menu`，程序备份在 `/var/backups/sbm/` 下，原安卓导出需另用菜单 22 刷新。
 
 ## 终端菜单
 
 在 FinalShell 交互终端运行 `sudo sb`。按数字选协议，核对后输入 y。只更新菜单不会生成新节点，重新安装节点会更换凭据。
-快速模式默认 443、国内直连、海外走 VPS。会请求 api.ipify.org，失败改用 ipv4.icanhazip.com 获取出口 IPv4。这些服务可以看到出口 IP。NAT、端口转发或多网卡场景须核对云控制台入站地址，地址不符请取消并选 21。无法检测时可手填。菜单 21 可手动填写地址、端口及证书参数，管道输入保留旧版交互顺序。
+快速安装默认国内直连、海外走 VPS。新节点随机选取 20000–60000 的端口，按协议实际绑定 TCP 或 UDP 检查占用。自定义安装也提供随机默认值，菜单 6 可改为指定端口。只在安全组和系统防火墙放行最终显示的单个端口及对应协议，勿开放整个范围。会请求 api.ipify.org，失败改用 ipv4.icanhazip.com 获取出口 IPv4。这些服务可以看到出口 IP。NAT、端口转发或多网卡场景须核对云控制台入站地址，地址不符请取消并选 21。无法检测时可手填。菜单 21 可手动填写地址、端口及证书参数，管道输入保留旧版交互顺序。
 
 
 ## 官方安卓客户端扫码
@@ -104,7 +120,9 @@ sudo sb link
 
 ## 分流和实际诊断
 
-菜单 9 切换国内直连或全局（局域网保留直连），切换后重新导入。默认规则按私有地址、Android 通信应用、Telegram 域名/IP、中国大陆域名/IP、其余代理执行。DNS 使用国内 223.5.5.5 和经节点访问的 1.1.1.1。远程规则来自 MetaCubeX/meta-rules-dat，启用缓存。Android 包名识别受发行渠道与授权影响。若首次下载失败，先用菜单 20 → 5 排查。所有协议均用当前节点，无第二条隐式线路。
+菜单 9 切换分流与全局，局域网保留直连。安卓分流依次处理私网、通信应用、Telegram、国内域名，随后对仍需解析的域名执行 resolve，再按国内 IP 直连，其余走代理。保留 UDP 和 XUDP。中国大陆域名和 IP、Telegram 域名使用 SagerNet 规则，Telegram IP 沿用 MetaCubeX。规则集经节点下载，使用本地缓存。若首次拉取失败可用 20 → 5 隔离规则问题。
+
+安卓导出检测 VPS 的 IPv6 HTTPS 出口，先访问 api64.ipify.org，失败再试 ipv6.icanhazip.com。服务方可看到出口地址。检测到 IPv6 出口使用 `prefer_ipv4`，否则使用 `ipv4_only`。该策略同时用于 DNS 和路由解析。双栈 TUN 保留，测试码 20 → 7 才会移除 TUN 的 IPv6 地址。国内 DoH 用 223.5.5.5，远端 DoH 使用代理访问 1.1.1.1。可用 `sudo SB_V6=0 sbm refresh-android` 或 `sudo SB_V6=1 sbm refresh-android` 对本次导出指定策略。此设置不改变系统网络或 VPS 监听。
 
 - VPS 菜单 13 测本机直出至 stun.l.google.com UDP 19302。测试仅发送 3 个绑定请求，不记录公网地址。
 - 若要验证经过节点的传输，请在另一台电脑关闭已有 VPN，准备 Python、curl 和官方核心，运行 python diagnose.py --profile android.json --core /absolute/path/to/sing-box 。此测试临时创建仅回环监听的 HTTP 与 UDP 入口，访问 gstatic 和 Google STUN。它验证节点本身，绕过手机分流。公网测试会向上述服务发包，单个服务超时不能证明全部 UDP 被封。
@@ -115,7 +133,11 @@ sudo sb link
 
 配置及凭据放在 /etc/sbm/versions，当前指针为 current。切换前逐一执行官方配置检查，服务启动检查失败尝试回滚。菜单 15 回退到上一份节点设置（旧账号会恢复，记得同步客户端）。历史版本会保留，保护 root 权限。17 停用、18 启动、19 校验。
 
-在源码目录中运行 sudo bash maintenance.sh backup 创建 root 专用备份。使用受信新版源码时，sudo bash maintenance.sh update 版本号 官方Linux发行包SHA256 更新管理程序与核心，版本号不带 v，校验值从 SagerNet/sing-box 官方 Release 获取。此操作不改 systemd unit。sudo bash maintenance.sh revert 撤销上次程序更新。sudo bash maintenance.sh uninstall 需输入 REMOVE，保留配置、账户及备份，先恢复 BBR。异机备份还原和故障注入仍需验证。
+- 24 将当前配置、所有节点、程序、服务单元和启动命令备份到 `/var/backups/sbm/`。压缩包含完整凭据，只有 root 应能访问。另行保留或删除旧备份。
+- 25 拉取 `ovslly/sing-box-manager` 的 main，显示提交，输入 UPDATE 后校验、备份、替换管理程序。不会自动改安卓导出。需要新模板时再选 22。管理程序升级不迁移 systemd 单元。
+- 26 需要 [SagerNet 官方 Release](https://github.com/SagerNet/sing-box/releases) 的稳定版本号和本机架构 Linux tar.gz 的 SHA256。支持 `sudo sbm core 版本号 SHA256`。先校验压缩包、核心及当前节点配置。运行中的服务会在切换核心时重启，失败时尝试恢复。停用状态保持不变。
+- 27 输入 REVERT 切回上次保存的程序和核心，保留节点配置。回退到 0.1.x 后可在新版仓库运行 `sudo bash install.sh --update-menu`。节点回滚仍使用 15。
+- 28 输入 REMOVE 前可回车取消。先用菜单 16 恢复本工具调整的 BBR。备份后停用并移除 sbm.service、管理程序和本工具创建的 sb 软链接。保留 /etc/sbm、系统账户、备份和依赖。云安全组和防火墙规则需按实际使用情况管理。若要恢复，在新版仓库运行 `sudo bash install.sh --resume`，使用随安装器固定的核心，核对配置后选 18 启动。
 
 ## 复验与范围
 

@@ -83,7 +83,7 @@ def render(st,d):
     if k=="vless": out["packet_encoding"]="xudp"
     return dict(log=dict(level="warn"),inbounds=[inbound],outbounds=[dict(type="direct",tag="direct")],route=dict(rules=[dict(ip_is_private=True,action="reject")])),out
 
-def client(node,platform,split=True):
+def client(node,platform,split=True,*,strategy='prefer_ipv4',legacy=False):
     tun=dict(type="tun",tag="vpn",address=["172.19.0.1/30","fdfe:dcba:9876::1/126"],auto_route=True)
     if platform=="desktop":tun["strict_route"]=True
     rules=[{"action":"sniff","timeout":"500ms"},{"port":53,"action":"hijack-dns"},{"protocol":"dns","action":"hijack-dns"},{"ip_is_private":True,"outbound":"direct"}]
@@ -100,6 +100,20 @@ def client(node,platform,split=True):
         if platform=="android": rules.append(dict(package_name=APPS,outbound="proxy"))
         rules.extend([dict(rule_set=["geoip-telegram","geosite-telegram"],outbound="proxy"),dict(rule_set=["geosite-cn","geoip-cn"],outbound="direct")])
         dns['rules']=[dict(rule_set="geosite-telegram",server="remote"),dict(rule_set="geosite-cn",server="localdns")]
+    if platform=="android" and not legacy:
+        valid(strategy in ("ipv4_only","prefer_ipv4"),"不支持的地址策略")
+        dns["strategy"]=strategy
+        if split:
+            for rs in route["rule_set"]:
+                tag=rs["tag"]
+                # sing-geoip has no Telegram set. Retain this one source.
+                if tag!="geoip-telegram":
+                    family=tag.split("-")[0]
+                    rs["url"]=f"https://raw.githubusercontent.com/SagerNet/sing-{family}/rule-set/{tag}.srs"
+            rules[-1:]=[
+                dict(rule_set=["geosite-cn"],outbound="direct"),
+                dict(action="resolve",server="remote",strategy=strategy),
+                dict(rule_set=["geoip-cn"],outbound="direct")]
     return c
 
 def remote(url,name):

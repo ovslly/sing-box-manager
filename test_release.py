@@ -6,13 +6,14 @@ if os.name=="nt":
     sys.modules.setdefault("grp",types.ModuleType("grp"))
 import manager as m
 import profilegen as p
+from test_operations import Maintenance
 class Release(unittest.TestCase):
     def test_sb_entry(self):
         base=Path(__file__).resolve().parent
         installer=(base/"install.sh").read_text(encoding="utf8")
         self.assertIn("ln -sT /usr/local/bin/sbm /usr/local/bin/sb",installer)
         self.assertIn("command -v sb",installer)
-        self.assertIn("readlink /usr/local/bin/sb",(base/"maintenance.sh").read_text(encoding="utf8"))
+        self.assertIn("os.readlink(ALIAS)==str(CMD)",(base/"operations.py").read_text(encoding="utf8"))
         if os.name=="nt" or not shutil.which("bash"):
             return
         for file in ("install.sh","maintenance.sh","bbr.sh"):
@@ -45,21 +46,22 @@ class Release(unittest.TestCase):
             m.generate(d,st,exe)
             out=d/"export"
             cfg=json.loads((out/"android.json").read_text())
+            cfg=p.client(cfg["outbounds"][0],"android",legacy=True)
             cfg["route"].pop("auto_detect_interface",None)
             cfg["inbounds"][0]["strict_route"]=True
             cfg["log"]["level"]="warn"
             m.dump(out/"android.json",cfg)
             (out/"scan.html").write_text("old")
             before={f:f.read_bytes() for f in d.rglob("*") if f.is_file()}
-            with patch.object(m,"CURRENT",d),patch.object(m,"state",return_value=st),patch.object(m,"BIN",exe):
+            with patch.object(m,"CURRENT",d),patch.object(m,"state",return_value=st),patch.object(m,"BIN",exe),patch.object(m,"android_strategy",return_value="prefer_ipv4"):
                 with patch.object(m,"check",side_effect=ValueError("bad profile")):
                     with self.assertRaisesRegex(ValueError,"bad profile"):
                         m.refresh_android()
                 self.assertTrue(all(f.read_bytes()==v for f,v in before.items()))
                 m.refresh_android()
                 m.refresh_android()
-            cfg["route"]["auto_detect_interface"]=True
-            del cfg["inbounds"][0]["strict_route"]
+            cfg=p.client(cfg["outbounds"][0],"android",strategy="prefer_ipv4")
+            cfg["log"]["level"]="warn"
             self.assertEqual(json.loads((out/"android.json").read_text()),cfg)
             self.assertEqual(decode([m.static_frame("SBM-vless",cfg)])[1],cfg)
             html=(out/"scan.html").read_text(encoding="utf8")
@@ -94,6 +96,8 @@ class Release(unittest.TestCase):
                         self.assertEqual(name,"SBM-IPv4-"+kind)
                         expected=json.loads(before)
                         expected["dns"]["strategy"]="ipv4_only"
+                        for rule in expected["route"]["rules"]:
+                            if rule.get("action")=="resolve":rule["strategy"]="ipv4_only"
                         expected["inbounds"][0]["address"]=["172.19.0.1/30"]
                         self.assertEqual(cfg,expected)
                         self.assertEqual(decode(p.frames(name,cfg)),(name,cfg))

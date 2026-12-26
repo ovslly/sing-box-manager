@@ -20,33 +20,14 @@ install_sb() {
     fi
 }
 if [[ -x /opt/sbm/sing-box && -f /opt/sbm/manager.py && -x /usr/local/bin/sbm && -d /etc/sbm ]]; then
+    [[ ${1:-} != --resume ]] || { echo '已安装，无需恢复';exit 1; }
     echo '检测到原版 SBM。更新管理菜单和配置生成器，保留节点、证书、核心和服务状态。'
     if [[ ${1:-} != --update-menu && ${1:-} != --update-android ]]; then
         [[ -t 0 ]] || { echo '更新菜单请使用 --update-menu'; exit 1; }
         read -rp '确认更新菜单？[y/N] ' reply
         [[ $reply == y || $reply == Y ]] || exit 0
     fi
-    (
-        exec 9>>/etc/sbm/.lock
-        flock -n 9 || { echo '请先退出其他窗口中的 sbm'; exit 1; }
-        cmp -s diagnose.py /opt/sbm/diagnose.py || { echo '本机 diagnose.py 与当前版本不一致，已停止';exit 1; }
-        # Only migrate the known stock generator. Never overwrite a local fork.
-        if ! cmp -s profilegen.py /opt/sbm/profilegen.py; then
-            old=698d4a401571ef1070b4cdefe84b4d90e192e63c7e173b1fff9259eae0e2d769
-            echo "$old  /opt/sbm/profilegen.py" | sha256sum --status -c - || { echo '本机生成器不是已知版本，已停止';exit 1; }
-        fi
-        tmp=$(mktemp -d /opt/sbm/.menu.XXXXXXXX)
-        trap 'rm -rf -- "$tmp"' EXIT
-        install -m644 manager.py profilegen.py "$tmp/"
-        /usr/bin/python3 -I -m py_compile "$tmp/manager.py" "$tmp/profilegen.py"
-        for file in profilegen.py manager.py; do
-            if ! cmp -s "$tmp/$file" "/opt/sbm/$file"; then
-                cp -p "/opt/sbm/$file" "$tmp/previous"
-                mv -f "$tmp/previous" "/opt/sbm/$file.previous"
-                mv -f "$tmp/$file" "/opt/sbm/$file"
-            fi
-        done
-    )
+    /usr/bin/python3 -I ./operations.py migrate
     install_sb
     if [[ ${1:-} == --update-android ]]; then exec /usr/local/bin/sbm refresh-android; fi
     echo '菜单已更新。已有节点可通过菜单 22 刷新安卓配置。'
@@ -65,9 +46,18 @@ esac
 version=1.14.11
 root=/opt/sbm
 unit=/etc/systemd/system/sbm.service
-for f in manager.py profilegen.py diagnose.py bbr.sh sbm.service; do test -s "$f"; done
-if [[ -e $root || -e $unit || -e /usr/local/bin/sbm || -e /etc/sbm ]] || getent passwd sbm >/dev/null || getent group sbm >/dev/null || systemctl cat sbm.service >/dev/null 2>&1; then
-    echo '检测到同名账户、文件或服务，已停止覆盖。已安装请运行 sbm。'
+for f in manager.py profilegen.py diagnose.py operations.py maintenance.sh bbr.sh sbm.service; do test -s "$f"; done
+resume=0
+if [[ ${1:-} == --resume ]]; then
+    [[ -d /etc/sbm && ! -L /etc/sbm && -f /etc/sbm/.retained && $(stat -c %u /etc/sbm) == 0 && $(cat /etc/sbm/.retained) == SBM ]] || { echo '未找到本脚本保留的安装记录'; exit 1; }
+    [[ $(getent passwd sbm | cut -d: -f6-7) == /var/lib/sbm:/usr/sbin/nologin ]] && getent group sbm >/dev/null || { echo 'sbm 账户异常';exit 1; }
+    resume=1
+elif [[ -e /etc/sbm || -L /etc/sbm ]] || getent passwd sbm >/dev/null || getent group sbm >/dev/null; then
+    echo '已有配置或同名账户。若上次用本脚本卸载，请使用 --resume。'
+    exit 1
+fi
+if [[ -e $root || -L $root || -e $unit || -L $unit || -e /usr/local/bin/sbm || -L /usr/local/bin/sbm ]] || systemctl cat sbm.service >/dev/null 2>&1; then
+    echo '检测到同名程序或服务，停止覆盖。'
     exit 1
 fi
 if [[ -d /etc/v2ray-agent || -d /etc/sing-box ]] || systemctl is-active --quiet xray.service sing-box.service; then
@@ -78,7 +68,7 @@ apt-get update
 if ! apt-cache show python3-qrcode >/dev/null 2>&1; then
     echo '缺少 python3-qrcode，请检查 Ubuntu 软件源是否启用了 universe。'; exit 1
 fi
-apt-get install -y --no-install-recommends ca-certificates curl python3 python3-cryptography python3-qrcode iproute2 kmod procps util-linux
+apt-get install -y --no-install-recommends ca-certificates curl git python3 python3-cryptography python3-qrcode iproute2 kmod procps util-linux
 python3 -c 'import sys,cryptography,qrcode;sys.exit(sys.version_info<(3,8))'
 install -d -m 755 /opt
 tmp=$(mktemp -d /opt/.sbm.XXXXXXXX)
@@ -89,18 +79,28 @@ echo "$digest  $tmp/core.tgz" | sha256sum -c -
 tar -xzf "$tmp/core.tgz" -C "$tmp" "$name/sing-box"
 install -m755 "$tmp/$name/sing-box" "$tmp/sing-box"
 "$tmp/sing-box" version
-install -m644 manager.py profilegen.py diagnose.py bbr.sh "$tmp/"
+install -m644 manager.py profilegen.py diagnose.py operations.py maintenance.sh bbr.sh "$tmp/"
 python3 -m py_compile "$tmp/"*.py
 bash -n "$tmp/bbr.sh"
+if (( resume )) && [[ -L /etc/sbm/current ]]; then
+    "$tmp/sing-box" check -c /etc/sbm/current/service/server.json
+fi
 install -d -m755 "$root" /usr/local/bin
 install -m755 "$tmp/sing-box" "$root/"
-install -m644 "$tmp/"*.py "$tmp/bbr.sh" "$root/"
+install -m644 "$tmp/"*.py "$tmp/"*.sh "$root/"
+if (( ! resume )); then
 useradd --system --user-group --no-create-home --home-dir /var/lib/sbm --shell /usr/sbin/nologin sbm
 install -d -o root -g sbm -m750 /etc/sbm
+fi
 install -m644 sbm.service "$unit"
 systemd-analyze verify "$unit"
 printf '%s\n' '#!/bin/sh' 'cd /opt/sbm && exec /usr/bin/python3 -E -s /opt/sbm/manager.py "$@"' >/usr/local/bin/sbm
 chmod 755 /usr/local/bin/sbm
+/usr/bin/python3 -I "$root/operations.py" record
+if (( resume )); then
+    rm -f -- /etc/sbm/.retained
+    echo '恢复完成。请核对后使用菜单 18 启动原节点。'
+fi
 systemctl daemon-reload
 install_sb
 echo 'SBM 已安装。请在菜单选择单个协议。未修改防火墙与内核参数。'

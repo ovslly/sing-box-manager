@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Personal Linux manager. Refreshing client exports leaves the service untouched."""
 from pathlib import Path
-import argparse, fcntl, grp, json, os, shutil, socket, subprocess, sys, tempfile, time
+import secrets, errno, ipaddress, re, fcntl, grp, json, os, shutil, socket, subprocess, sys, tempfile, time
 from urllib.parse import urlsplit
 import profilegen as p
 import diagnose
@@ -22,6 +22,21 @@ def dump(f,data):
 def check(f):
     run(BIN,"check","-c",f,timeout=25)
 
+def android_strategy():
+    """Probe actual IPv6 HTTPS egress, independently of the listener."""
+    forced=os.environ.get("SB_V6","")
+    p.valid(forced in ("","0","1"),"SB_V6 只支持 0 或 1")
+    if forced:return "prefer_ipv4" if forced=="1" else "ipv4_only"
+    for url in ("https://api64.ipify.org","https://ipv6.icanhazip.com"):
+        try:
+            data=subprocess.check_output(["curl","-q","-6","-fsS","--noproxy","*","--max-time","3",
+                "--max-filesize","128",url],text=True,timeout=5,stderr=subprocess.DEVNULL)
+            ip=ipaddress.IPv6Address(data.strip())
+            if ip.is_global and not ip.is_multicast:return "prefer_ipv4"
+        except (OSError,ValueError,subprocess.SubprocessError):
+            continue
+    return "ipv4_only"
+
 def generate(d,st,core=BIN):
     srv=d/"service"
     out=d/"export"
@@ -32,7 +47,8 @@ def generate(d,st,core=BIN):
     dump(srv/"server.json",server)
     run(core,"check","-c",srv/"server.json",timeout=25)
     for platform in ("android","desktop","apple"):
-        cfg=p.client(node,platform,st.get("split",True))
+        cfg=p.client(node,platform,st.get("split",True),strategy=android_strategy() if platform=="android" else "prefer_ipv4")
+        if platform=="android":print("安卓地址策略",cfg["dns"]["strategy"])
         dump(out/(platform+".json"),cfg)
         run(core,"check","-c",out/(platform+".json"),timeout=25)
     if "pin" not in st or st["kind"]=="hysteria2":
@@ -62,11 +78,22 @@ def refresh_android():
     route=cfg.get("route")
     p.valid(isinstance(route,dict) and any(i.get("type")=="tun" for i in cfg.get("inbounds",[])),
             "未找到安卓 TUN 路由，保留原配置")
-    tunnels=[i for i in cfg["inbounds"] if i.get("type")=="tun"]
-    if route.get("auto_detect_interface") is not True or any("strict_route" in i for i in tunnels):
-        route["auto_detect_interface"]=True
-        for inbound in tunnels:
-            inbound.pop("strict_route",None)
+    nodes=[o for o in cfg.get("outbounds",[]) if o.get("tag")=="proxy" and o.get("type")==st["kind"]]
+    p.valid(len(nodes)==1,"节点不匹配，未刷新")
+    split=st.get("split",True)
+    strategy=android_strategy()
+    updated=p.client(nodes[0],"android",split,strategy=strategy)
+    # Match shipped routing blocks before replacing them. Preserve unrelated fields.
+    old=p.client(nodes[0],"android",split,legacy=True)
+    known=[old]+[p.client(nodes[0],"android",split,strategy=s) for s in ("ipv4_only","prefer_ipv4")]
+    route["auto_detect_interface"]=True
+    p.valid(any(route==c["route"] and cfg.get("dns")==c["dns"] for c in known),
+            "检测到自定义路由或 DNS，已保留原文件，请先对照自定义设置")
+    cfg["dns"]=updated["dns"]
+    cfg["route"]=updated["route"]
+    for inbound in cfg["inbounds"]:
+        if inbound.get("type")=="tun":inbound.pop("strict_route",None)
+    if cfg!=json.loads((out/"android.json").read_bytes()):
         with tempfile.TemporaryDirectory(dir=out) as td:
             tmp=Path(td)
             dump(tmp/"android.json",cfg)
@@ -84,7 +111,7 @@ def refresh_android():
                 raise
     else:
         check(out/"android.json")
-    print("安卓配置已启用出口网卡自动检测。原节点和服务保持不变。")
+    print("安卓配置已校验，地址策略",strategy,"。保留节点，未重启服务。")
     print(f"请重新导入并选中新配置。运行 sudo {CLI} qr 扫码，或 sudo {CLI} qr-file 导出新静态码。")
     if st.get("url"):
         print("远程用户请先同步新版 android.json 到原托管地址，再用菜单 12 校验。")
@@ -144,6 +171,7 @@ def show_links():
     print(f"SSH 静态扫码  sudo {CLI} qr  或菜单 20 → 1（二维码含凭据）")
     print(f"小窗口可用 sudo {CLI} qr-anim 切换多帧轮播")
     print("导入文件",out/"android.json")
+    print(f"下载到电脑桌面  sudo {CLI} file  或菜单 23")
     print("离线扫码",out/"scan.html")
     print("如需浏览器备用方案，可用 SFTP 下载 scan.html。")
     if (out/"remote.txt").is_file():
@@ -194,6 +222,22 @@ def address():
         except ValueError:
             print("请填服务器地址，不要带 https:// 或端口。")
 
+def probe_port(kind,port):
+    typ=socket.SOCK_DGRAM if kind in ("tuic","hysteria2") else socket.SOCK_STREAM
+    with socket.socket(socket.AF_INET6,typ) as s:
+        s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
+        s.bind(("::",port))
+
+def random_port(kind):
+    for _ in range(128):
+        port=20000+secrets.randbelow(40001)
+        try:
+            probe_port(kind,port)
+            return port
+        except OSError as exc:
+            if exc.errno!=errno.EADDRINUSE:raise
+    raise ValueError("未找到空闲高位端口，请用菜单 21 指定端口")
+
 def defaults(kind):
     print("正在检测公网出口地址…")
     addr=detect_ip()
@@ -208,7 +252,7 @@ def defaults(kind):
         rows=diagnose.rank(TARGETS)
         p.valid(rows,"候选均未通过，请检查 VPS 网络或用 21 指定候选。未启用节点。")
         sni=rows[0][2]
-    return addr,443,sni,True
+    return addr,random_port(kind),sni,True
 
 def setup(kind=None,change=None,manual=False):
     previous=state() if CURRENT.is_symlink() else {}
@@ -218,7 +262,7 @@ def setup(kind=None,change=None,manual=False):
             p.valid(input("输入 REPLACE 继续 > ")=="REPLACE","已取消")
         if manual:
             addr=address()
-            port=askport(443)
+            port=askport(random_port(kind))
             sni=choose_host() if kind=="vless" else input("证书域名 [回车使用连接地址] > ").strip() or addr
             split=input("默认国内直连，输入 g 使用全局代理 > ")!="g"
         else:
@@ -245,11 +289,9 @@ def setup(kind=None,change=None,manual=False):
         else:raise ValueError("未知操作")
     udp=kind in ("tuic","hysteria2")
     if st["port"]!=previous.get("port") or udp!=(previous.get("kind") in ("tuic","hysteria2")):
-        with socket.socket(socket.AF_INET6,socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,0)
-            try:s.bind(("::",st["port"]))
-            except OSError as exc:
-                raise ValueError(f"无法监听端口 {st['port']}，请检查占用或选 21 自定义端口。") from exc
+        try:probe_port(kind,st["port"])
+        except OSError as exc:
+            raise ValueError(f"无法监听端口 {st['port']}，请检查占用或选 21 自定义端口。") from exc
     d=Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"),dir=HISTORY))
     try:
         srv=d/"service";srv.mkdir()
@@ -302,7 +344,7 @@ def section(title):
     print(bar,paint(title,"1;36"),bar)
 
 def menu():
-    print(paint("\n sing-box 管理脚本    v0.1.8","1;36"))
+    print(paint("\n sing-box 管理脚本    v0.2.0","1;36"))
     if CURRENT.is_symlink():
         st=state()
         active=subprocess.run(["systemctl","is-active","--quiet","sbm.service"]).returncode==0
@@ -311,12 +353,12 @@ def menu():
     else:
         print(" 状态  尚未配置节点")
     groups=[
-        ("安装节点",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS"),(21,"自定义安装 · 地址、端口、域名、证书")]),
-        ("官方安卓 sing-box",[(20,"扫码导入 / 静态码 / 连接测试"),(22,"刷新安卓配置（保留节点，不重启）"),(5,"查看节点链接与配置文件")]),
-        ("节点管理",[(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
-        ("订阅管理",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
-        ("工具管理",[(13,"检测 VPS 的 UDP 连通性"),(16,"BBR + FQ 管理"),(19,"校验本地配置")]),
-        ("服务管理",[(14,"服务状态与日志"),(15,"回滚上一个节点版本"),(17,"停用服务"),(18,"启动服务"),(0,"退出")])]
+        ("安装节点 · 随机端口 20000–60000",[(1,"一键无域名 REALITY · VLESS + Vision"),(2,"一键 Hysteria2 · HY2"),(3,"一键 TUIC"),(4,"一键 AnyTLS")]),
+        ("节点管理",[(5,"查看节点链接与配置文件"),(6,"修改端口"),(7,"重置凭据"),(8,"更换 REALITY 握手目标"),(9,"切换国内直连 / 全局"),(10,"更换 TLS 证书")]),
+        ("远程配置",[(11,"设置或取消远程配置地址"),(12,"校验远程配置")]),
+        ("服务与诊断",[(13,"检测 VPS 的 UDP 连通性"),(14,"服务状态与日志"),(15,"回滚上一个节点"),(16,"BBR + FQ 管理"),(17,"停用服务"),(18,"启动服务"),(19,"校验本地配置")]),
+        ("官方安卓 sing-box 与自定义安装",[(20,"SSH 静态扫码 / 多帧码 / 测试配置"),(21,"自定义安装 · 地址、端口、证书"),(22,"刷新安卓配置（保留节点，不重启）"),(23,"下载安卓 JSON 到电脑桌面")]),
+        ("版本与维护",[(24,"备份程序和配置"),(25,"从 GitHub 更新管理脚本"),(26,"升级官方核心（版本与 SHA256）"),(27,"回退上次程序或核心升级"),(28,"卸载 SBM（保留配置和备份）"),(0,"退出")])]
     for title,items in groups:
         section(title)
         for n,label in items:
@@ -374,9 +416,11 @@ def android_payload(diagnostic=False):
         p.valid(ipv4,"TUN 缺少 IPv4 地址，未生成测试码")
         tunnels[0]["address"]=ipv4
         dns["strategy"]="ipv4_only"
+        for rule in route.get("rules",[]):
+            if rule.get("action")=="resolve":rule["strategy"]="ipv4_only"
         return "SBM-IPv4-"+st["kind"],cfg
     p.valid(diagnostic is True,"未知测试类型")
-    test=p.client(nodes[0],"android",split=False)
+    test=p.client(nodes[0],"android",split=False,strategy=cfg.get("dns",{}).get("strategy","prefer_ipv4"))
     return "SBM-TEST-"+st["kind"],test
 
 def checked_payload(diagnostic):
@@ -556,6 +600,54 @@ def qr_menu():
     qr.add_data(f.read_text(encoding="utf8"))
     qr.print_ascii(invert=True)
 
+def scp_command(user,host,port,path):
+    p.valid(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]*",user) and 1<=port<=65535,"SSH 用户名或端口无效")
+    host=p.host(host)
+    if ":" in host:host="["+host+"]"
+    p.valid(re.fullmatch(r"/tmp/sbm-sfa-[a-zA-Z0-9_-]+\.json",path.as_posix()),"文件名无效")
+    return (f"scp -P {port} '{user}@{host}:{path.as_posix()}' "
+            f"(Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '{path.name}')")
+
+def desktop_file():
+    import pwd,select
+    p.valid(sys.stdin.isatty(),"请在交互 SSH 终端中运行")
+    st=state()
+    src=CURRENT/"export/android.json"
+    check(src)
+    owner=int(os.environ.get("SUDO_UID",os.getuid()))
+    user=pwd.getpwuid(owner).pw_name
+    fields=os.environ.get("SSH_CONNECTION","").split()
+    port=int(fields[3]) if len(fields)==4 and fields[3].isdigit() else 22
+    if len(fields)!=4:
+        print("当前环境未提供 SSH 端口，下载命令按 22 生成，请与 FinalShell 核对。")
+    host=st["addr"]
+    if len(fields)==4:
+        try:
+            server=ipaddress.ip_address(fields[2])
+            if server.is_global:host=str(server)
+        except ValueError:pass
+    fd,name=tempfile.mkstemp(prefix="sbm-sfa-",suffix=".json",dir="/tmp")
+    path=Path(name)
+    try:
+        with os.fdopen(fd,"wb") as fp:
+            fp.write(src.read_bytes())
+            fp.flush()
+            os.fchown(fp.fileno(),owner,-1)
+        print("FinalShell 文件面板可直接下载这个临时文件",path)
+        print("或在电脑 PowerShell 执行以下命令，请先核对 SSH 用户、主机和端口")
+        print(scp_command(user,host,port,path))
+        print("文件含凭据。下载完成按回车删除临时副本，最长等待 10 分钟。",flush=True)
+        if select.select([sys.stdin],[],[],600)[0]:sys.stdin.readline()
+    finally:
+        path.unlink(missing_ok=True)
+    print("临时副本已清理。手机用官方客户端从文件导入，导入后删除电脑副本。")
+
+MAINTENANCE={"24":"backup","25":"update","26":"core","27":"revert","28":"uninstall"}
+
+def maintenance(action,*args):
+    # exec releases the non-inheritable menu lock. The maintenance process locks again.
+    os.execv("/usr/bin/python3",["python3","-I",str(HERE/"operations.py"),action,*args])
+
 def dispatch(key):
     if key in ("1","2","3","4"):setup(p.TYPES[int(key)-1])
     elif key=="21":
@@ -583,6 +675,8 @@ def dispatch(key):
         print("内核检查通过")
     elif key=="20":qr_menu()
     elif key=="22":refresh_android()
+    elif key=="23":desktop_file()
+    elif key in MAINTENANCE:maintenance(MAINTENANCE[key])
     else:p.valid(key=="0","无效菜单项")
 
 def main():
@@ -594,6 +688,8 @@ def main():
         print(f"sudo {CLI} qr-test | qr-test-file   临时全局测试，无远程规则")
         print(f"sudo {CLI} qr4 | qr4-file   安卓 IPv4 测试，保留当前分流")
         print(f"sudo {CLI} refresh-android  刷新安卓配置，保留原节点")
+        print(f"sudo {CLI} file             临时导出安卓 JSON，显示桌面下载命令")
+        print(f"sudo {CLI} backup | update | core | revert | uninstall")
         print(f"sudo {CLI} check            校验当前服务端和客户端配置")
         print(f"sudo {CLI} link             查看节点链接（含凭据）")
         return
@@ -603,7 +699,10 @@ def main():
     lock=(ROOT/".lock").open("a")
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if sys.argv[1:]:
-        commands={"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
+        if sys.argv[1] in MAINTENANCE.values():
+            maintenance(*sys.argv[1:])
+            return
+        commands={"file":desktop_file,"refresh-android":refresh_android,"check":lambda:dispatch("19"),"link":show_links,
                   "qr":android_qrs,"qr-anim":lambda:android_qrs(animated=True),
                   "qr-file":qr_file,"qr-test":lambda:android_qrs(True),
                   "qr-test-file":lambda:qr_file(True),

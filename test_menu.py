@@ -16,23 +16,47 @@ class Menu(unittest.TestCase):
             self.assertIsNone(m.detect_ip())
     def test_quick(self):
         for kind in ("hysteria2","tuic","anytls"):
-            with patch.object(m,"detect_ip",return_value="8.8.8.8"),patch("builtins.input",side_effect=AssertionError):
-                self.assertEqual(m.defaults(kind),("8.8.8.8",443,"8.8.8.8",True))
+            with patch.object(m,"random_port",return_value=32001),patch.object(m,"detect_ip",return_value="8.8.8.8"),patch("builtins.input",side_effect=AssertionError):
+                self.assertEqual(m.defaults(kind),("8.8.8.8",32001,"8.8.8.8",True))
     def test_reality(self):
-        with patch.object(m,"detect_ip",return_value="8.8.8.8"),patch.object(m.diagnose,"rank",return_value=[(20,22,"example.org")]),patch("builtins.input",side_effect=AssertionError):
-            self.assertEqual(m.defaults("vless"),("8.8.8.8",443,"example.org",True))
+        with patch.object(m,"detect_ip",return_value="8.8.8.8"),patch.object(m,"random_port",return_value=34999),patch.object(m.diagnose,"rank",return_value=[(20,22,"example.org")]),patch("builtins.input",side_effect=AssertionError):
+            self.assertEqual(m.defaults("vless"),("8.8.8.8",34999,"example.org",True))
     def test_manual(self):
         with patch.object(m,"detect_ip",return_value=None),patch("builtins.input",side_effect=["","node.example.org"]):
             self.assertEqual(m.defaults("tuic")[0],"node.example.org")
     def test_no_candidate(self):
         with patch.object(m,"detect_ip",return_value="8.8.8.8"),patch.object(m.diagnose,"rank",return_value=[]):
             with self.assertRaises(ValueError):m.defaults("vless")
+    def test_port_retry(self):
+        import errno
+        for kind in p.TYPES:
+            with patch.object(m.secrets,"randbelow",side_effect=[0,40000]),patch.object(m,"probe_port",side_effect=[OSError(errno.EADDRINUSE,"busy"),None]) as probe:
+                self.assertEqual(m.random_port(kind),60000)
+                self.assertEqual([a.args for a in probe.call_args_list],[(kind,20000),(kind,60000)])
+        with patch.object(m,"probe_port",side_effect=OSError(errno.EADDRINUSE,"busy")):
+            with self.assertRaises(ValueError):m.random_port("tuic")
+
+    def test_strategy(self):
+        with patch.object(m.subprocess,"check_output",return_value="2001:4860:4860::8888"):
+            self.assertEqual(m.android_strategy(),"prefer_ipv4")
+        with patch.object(m.subprocess,"check_output",side_effect=OSError):
+            self.assertEqual(m.android_strategy(),"ipv4_only")
+        with patch.dict(os.environ,SB_V6="0"):
+            self.assertEqual(m.android_strategy(),"ipv4_only")
+
+    def test_download(self):
+        s=m.scp_command("ubuntu","2001:db8::1",2222,Path("/tmp/sbm-sfa-abcd.json"))
+        self.assertIn("ubuntu@[2001:db8::1]:/tmp/sbm-sfa-abcd.json",s)
+        self.assertIn("DesktopDirectory",s)
+        self.assertIn("-P 2222",s)
+        with self.assertRaises(ValueError):m.scp_command("a;id","example.org",22,Path("/tmp/a.json"))
+
     def test_layout(self):
         import io,re
         with patch.object(m,"CURRENT",Path("missing-node")),contextlib.redirect_stdout(io.StringIO()) as out:
             m.menu()
         lines=out.getvalue().splitlines()
-        self.assertEqual(sorted(int(a.group(1)) for l in lines if (a:=re.match(r'^ *(\d+)\.',l))),list(range(23)))
+        self.assertEqual(list(int(a.group(1)) for l in lines if (a:=re.match(r'^ *(\d+)\.',l))),list(range(1,29))+[0])
         self.assertTrue(any("官方安卓" in l for l in lines))
         self.assertTrue(any("一键无域名 REALITY" in l for l in lines))
     def test_one_confirmation(self):
