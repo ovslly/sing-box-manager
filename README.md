@@ -2,6 +2,18 @@
 
 使用官方 sing-box 1.14.11，优先支持官方 Android 客户端（SFA）。一次只启用一个协议和一个账户。VLESS + REALITY、Hysteria2、TUIC、AnyTLS 分开安装。选择新协议会更换凭据。已有节点升级请使用下面的刷新命令，保留当前节点和端口。
 
+## 一键安装
+
+在 Ubuntu 的 Bash 终端执行。普通用户会自动调用 `sudo`，请勿在命令最前面另加 `sudo`。
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh)
+```
+
+首次运行完成安装后进入菜单。已经安装时会询问是否更新管理程序，保留当前节点和端口。退出后，root 输入 `sb`，普通用户输入 `sudo sb`。需要同时刷新安卓导出时使用下方的 `--update-android` 命令。
+
+入口从当前仓库下载 main 分支，解压到临时目录并调用原有安装器。压缩包下载失败且已安装 Git 时自动改用浅克隆。脚本退出后清理临时目录。保留配置卸载后，可在同一命令末尾加 `--resume` 恢复安装。
+
 ## 本版变化
 
 - 新节点随机分配 20000–60000 的空闲端口。菜单从 1 到 28 顺序排列，0 退出。原有编号不变。
@@ -15,7 +27,7 @@
 旧版本退出菜单后执行下面的命令，只更新管理程序，保留现有节点、原配置和服务状态。更新后在菜单选 20 → 1。
 
 ```bash
-d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh" --update-menu
+bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh) --update-menu
 ```
 
 如果终端提示尺寸不足，最大化窗口并调小终端字体。脚本会自动检测新尺寸。扫码完成后按回车退出。若屏幕放不下，输入 `m` 再按回车切换到多帧。二维码含凭据，请避免录屏、截屏和会话记录。
@@ -32,10 +44,10 @@ IPv4 码从当前 `android.json` 副本生成，设置 [DNS 策略](https://sing
 
 ## 已安装 SBM，更新安卓配置
 
-退出旧菜单，在 Ubuntu 终端执行以下命令。需要 Git 和 sudo，使用公开仓库，无需令牌。
+退出旧菜单，在 Ubuntu 终端执行以下命令。使用公开仓库，无需手动克隆或填写令牌。
 
 ```bash
-d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh" --update-android
+bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh) --update-android
 ```
 
 支持 0.1.4–0.1.8 原版和带安装清单的 0.2.x。先核对安装文件，备份再升级。原节点、端口、系统服务和核心保持不变。刷新只迁移已识别的安卓分流模板，保留全局或分流选择以及原节点参数。检测到手工更改的路由或 DNS 时停止刷新。实际变更前把原 `android.json` 和 `scan.html` 保存为 `/etc/sbm/current/` 下的同名 `.previous` 文件。旧文件保留至下一次刷新发生变更。
@@ -72,13 +84,9 @@ root 输入 `sb`，普通用户输入 `sudo sb`。旧命令 `sbm` 保留。若�
 
 如果启动卡在下载规则，使用 TEST 码另存一份配置。它使用同一个节点，不改正式导出和服务器。**测试期间国内公网流量也走节点**，测完切回正式配置。扫码无需托管，但测试上网仍需节点可用。详见[客户端审查与排障](docs/CLIENT-AUDIT.md)。
 
-## 新机安装
+## 新机安装条件
 
 建议使用空白 Ubuntu 24.04 LTS，amd64 或 arm64，要求 systemd、Python 3.8+ 和 IPv6 双栈监听。避免在已有八合一或其他代理服务的机器上直接覆盖安装。
-
-```bash
-d=$(mktemp -d) && git clone --depth 1 https://github.com/ovslly/sing-box-manager.git "$d" && sudo bash "$d/install.sh"
-```
 
 首次安装后选 1 进入无域名 REALITY。源码目录内运行 `sudo bash install.sh --no-menu` 只安装程序。安装器校验官方核心的 SHA256，建立低权限 sbm.service，默认不调整防火墙和内核参数。仅需更新管理程序时用 `sudo bash install.sh --update-menu`，程序备份在 `/var/backups/sbm/` 下，原安卓导出需另用菜单 22 刷新。
 

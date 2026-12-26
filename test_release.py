@@ -8,6 +8,48 @@ import manager as m
 import profilegen as p
 from test_operations import Maintenance
 class Release(unittest.TestCase):
+    def test_bootstrap(self):
+        import tarfile
+        base=Path(__file__).resolve().parent
+        script=base/"sb.sh"
+        self.assertIn("bash <(curl -fsSL https://raw.githubusercontent.com/ovslly/sing-box-manager/main/sb.sh)",
+                      (base/"README.md").read_text(encoding="utf8"))
+        if os.name!="posix" or not shutil.which("bash"):
+            self.skipTest("requires Bash and GNU tar")
+        subprocess.run(["bash","-n",str(script)],check=True)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            src=root/"source"
+            src.mkdir()
+            for name in ("manager.py","profilegen.py","diagnose.py","operations.py","maintenance.sh","bbr.sh","sbm.service"):
+                (src/name).write_text("fixture")
+            (src/"install.sh").write_text('read -r reply\nprintf "%s|%s|%s" "$0" "$*" "$reply" > "$RESULT"\nexit "$RC"\n')
+            with tarfile.open(root/"pkg.tar.gz","w:gz") as t:
+                t.add(src,arcname="sing-box-manager-main")
+            for name,body in {
+                "curl":'while [[ $# -gt 0 ]];do if [[ $1 == -o ]];then cp "$PKG" "$2";exit $?;fi;shift;done;exit 1',
+                "sudo":'[[ $1 == -- ]] || exit 1; shift; exec "$@"'
+            }.items():
+                tool=root/name
+                tool.write_text("#!/bin/bash\n"+body+"\n")
+                tool.chmod(0o755)
+            env=dict(os.environ,PATH=td+":"+os.environ["PATH"],PKG=str(root/"pkg.tar.gz"),RESULT=str(root/"result"))
+            for arg in ("","--update-menu","--update-android","--resume","--no-menu","--invalid"):
+                rc=7 if arg=="--resume" else 0
+                output=root/"result"
+                output.unlink(missing_ok=True)
+                result=subprocess.run(["bash","-c",'bash <(cat "$1") "$2"',"test",str(script),arg]
+                                      if arg else ["bash","-c",'bash <(cat "$1")',"test",str(script)],
+                                      env=dict(env,RC=str(rc)),input="menu\n",text=True,timeout=10)
+                if arg=="--invalid":
+                    self.assertEqual(result.returncode,2)
+                    self.assertFalse(output.exists())
+                    continue
+                self.assertEqual(result.returncode,rc)
+                path,option,reply=output.read_text().split("|")
+                self.assertEqual((option,reply),(arg,"menu"))
+                self.assertFalse(Path(path).parent.parent.exists())
+
     def test_sb_entry(self):
         base=Path(__file__).resolve().parent
         installer=(base/"install.sh").read_text(encoding="utf8")
